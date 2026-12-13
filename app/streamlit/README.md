@@ -30,6 +30,11 @@ No Compose (`docker compose up --build -d streamlit`), `data/` é montada soment
 `/data` e a API é `http://api-driver-champion:5002`. `/_stcore/health` responde ao healthcheck.
 A imagem instala exatamente o `uv.lock`.
 
+A porta publicada no host vem de `STREAMLIT_PORT` no `.env` (padrão `8501`).
+Por exemplo, com `STREAMLIT_PORT=8502`, abra `http://localhost:8502`.
+Para recuperar um container antigo que iniciou sem publicar a porta, execute
+`docker compose up -d --force-recreate streamlit` na raiz do repositório.
+
 ## Estrutura
 
 ```
@@ -71,3 +76,9 @@ uv run --locked pytest -q
 Um mini-lake Delta coerente é escrito em `tmp_path` e apontado por `LAKE_ROOT`. Os testes
 cobrem `metrics`, `lake`, `model_api`, os gráficos e cada página via
 `streamlit.testing.v1.AppTest`, com a API simulada (online e fora do ar).
+
+## Navegação por abas
+
+As abas **Temporada**, **Pilotos**, **Previsões** e **Dados** carregam somente a visão selecionada. Os links existentes e os parâmetros `?ano=` e `?piloto=` continuam disponíveis. Indicadores aparecem em grupos de até quatro; tabelas extensas têm rolagem interna e exportação CSV nativa. A previsão consulta a API apenas na sua aba.
+
+As abas usam ícones Material preenchidos. Em Previsões, o gráfico de evolução acompanha o histórico dos três pilotos mais prováveis no snapshot mais recente; os demais candidatos continuam participando do cálculo das probabilidades.

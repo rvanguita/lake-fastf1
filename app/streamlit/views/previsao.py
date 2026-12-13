@@ -118,7 +118,7 @@ ui.kpis(
     ]
 )
 
-odds, evolution = st.columns(2, gap="large")
+odds, evolution = st.container(), st.container()
 with odds, st.container(border=True):
     ui.section(
         "Chances de título",
@@ -126,9 +126,9 @@ with odds, st.container(border=True):
     )
     ui.plot(charts.odds(latest.head(10)))
 with evolution, st.container(border=True):
-    ui.section("Evolução ao longo da temporada", "Cinco favoritos na data mais recente")
+    ui.section("Evolução ao longo da temporada", "Três favoritos na data mais recente")
     history = with_names(metrics.forecast_frame(all_predictions, candidates))
-    top = latest.head(5)["driver_id"].tolist()
+    top = latest.head(3)["driver_id"].tolist()
     history = history[history["driver_id"].isin(top)].copy()
     history["order"] = history["driver_id"].map({d: i for i, d in enumerate(top)})
     ui.plot(charts.odds_evolution(history.sort_values(["order", "dt_ref"])))
@@ -161,7 +161,7 @@ def explanation() -> None:
     ui.plot(charts.contributions(frame))
 
 
-with st.container(border=True):
+with st.expander("Explicação individual · SHAP", expanded=False):
     explanation()
 
 
@@ -201,7 +201,7 @@ def validation(evaluations: pd.DataFrame, calibration: pd.DataFrame) -> None:
         ui.plot(charts.calibration(calibration))
 
 
-with st.container(border=True):
+with st.expander("Modelo, importâncias e avaliação", expanded=False):
     ui.section("Sobre o modelo")
     status = card.get("status")
     row = st.container(horizontal=True)

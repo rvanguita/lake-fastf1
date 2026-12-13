@@ -90,9 +90,9 @@ with st.container(border=True):
     title_fight()
 
 table = metrics.standings_table(standings, results)
-ui.section("Classificação")
-drivers_tab, teams_tab = st.tabs(["Pilotos", "Construtores"])
-with drivers_tab:
+drivers_tab, teams_tab = st.columns([3, 2], gap="medium")
+with drivers_tab, st.container(border=True):
+    ui.section("Classificação de pilotos")
     st.dataframe(
         table,
         hide_index=True,
@@ -125,9 +125,10 @@ with drivers_tab:
                 "Forma", help="Pontos em cada uma das últimas 5 rodadas", y_min=0
             ),
         },
-        height=38 + 35 * len(table),
+        height=ui.table_height(len(table)),
     )
-with teams_tab:
+with teams_tab, st.container(border=True):
+    ui.section("Construtores")
     st.caption("Pontos atribuídos à equipe de cada sessão (Race + Sprint)")
     ui.plot(charts.constructors(metrics.constructors(sessions)))
 
@@ -212,7 +213,7 @@ def grand_prix() -> None:
             "points": st.column_config.NumberColumn("Pts", format="%g", width="small"),
             "status": st.column_config.TextColumn("Status"),
         },
-        height=38 + 35 * len(race),
+        height=ui.table_height(len(race)),
     )
 
 

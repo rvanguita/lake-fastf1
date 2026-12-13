@@ -5,7 +5,10 @@ import pytest
 import requests
 from streamlit.testing.v1 import AppTest
 
+import charts
+import metrics
 import model_api
+import ui
 
 MAIN = str(Path(__file__).resolve().parents[1] / "main.py")
 FEATURES = ["qty_1place_r_20"]
@@ -132,3 +135,78 @@ def test_missing_lake_stops_with_message(tmp_path, monkeypatch):
     monkeypatch.setenv("LAKE_ROOT", str(tmp_path / "vazio"))
     app = AppTest.from_file(MAIN, default_timeout=60).run()
     assert "Tabela Delta indisponível" in app.sidebar.error[0].value
+
+
+def test_main_tabs_preserve_season_and_render_only_selected_view(
+    lake_root, monkeypatch
+):
+    def unexpected_api_call(*args, **kwargs):
+        pytest.fail("Descriptive tabs must not call the prediction API")
+
+    monkeypatch.setattr(model_api.requests, "get", unexpected_api_call)
+    for label, title in [("Pilotos", "Bruno Beta"), ("Dados", "Dados do lake")]:
+        app = run(ano="2023")
+        assert [tab.label for tab in app.tabs] == [
+            ":material/leaderboard: Temporada",
+            ":material/person: Pilotos",
+            ":material/insights: Previsões",
+            ":material/database: Dados",
+        ]
+        app.session_state["main_navigation"] = ui.TAB_LABELS[label]
+        app.run()
+        assert not app.exception
+        assert app.session_state["ano"] == 2023
+        assert app.title[0].value == title
+        assert "Disputa pelo título" not in [heading.value for heading in app.subheader]
+        assert app.query_params["ano"] == ["2023"]
+
+
+def test_data_tab_accessible_without_standings(tmp_path, monkeypatch):
+    monkeypatch.setenv("LAKE_ROOT", str(tmp_path / "missing"))
+    app = AppTest.from_file(MAIN, default_timeout=60).run()
+    app.session_state["main_navigation"] = ui.TAB_LABELS["Dados"]
+    app.run()
+    assert not app.exception
+    assert app.title[0].value == "Dados do lake"
+    assert app.warning
+
+
+@pytest.mark.parametrize("candidate_count", [2, 4])
+def test_forecast_evolution_shows_latest_top_three_with_full_history(
+    lake_root, api_online, monkeypatch, candidate_count
+):
+    captured = {}
+    original_candidates = metrics.candidates
+
+    def candidates(*args):
+        frame = original_candidates(*args)
+        allowed = sorted(frame["DriverId"].unique())[:candidate_count]
+        return frame[frame["DriverId"].isin(allowed)]
+
+    monkeypatch.setattr(metrics, "candidates", candidates)
+    original_odds, original_evolution = charts.odds, charts.odds_evolution
+
+    def odds(frame):
+        captured["latest"] = frame.copy()
+        return original_odds(frame)
+
+    def evolution(frame):
+        captured["history"] = frame.copy()
+        return original_evolution(frame)
+
+    monkeypatch.setattr(charts, "odds", odds)
+    monkeypatch.setattr(charts, "odds_evolution", evolution)
+    app = run("views/previsao.py")
+    latest, history = captured["latest"], captured["history"]
+    assert len(latest) == candidate_count
+    expected = (
+        latest.sort_values("probability", ascending=False).head(3)["driver_id"].tolist()
+    )
+    assert history["driver_id"].drop_duplicates().tolist() == expected
+    if candidate_count > 3:
+        assert latest.iloc[3]["driver_id"] not in set(history["driver_id"])
+    assert history["dt_ref"].nunique() > 1
+    assert metric(app, "Candidatos") == str(candidate_count)
+    assert any(
+        item.value == "Três favoritos na data mais recente" for item in app.caption
+    )

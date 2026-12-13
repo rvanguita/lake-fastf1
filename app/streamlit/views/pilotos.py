@@ -30,14 +30,25 @@ if table.empty:
 
 names = dict(zip(table["driver_id"], table["driver"], strict=True))
 title, picker = st.columns([3, 1], vertical_alignment="bottom")
+
+
+def select_driver():
+    st.query_params["piloto"] = names[st.session_state["piloto"]]
+
+
 with picker:
+    requested_driver = st.query_params.get("piloto")
+    st.session_state["piloto"] = next(
+        (identifier for identifier, name in names.items() if name == requested_driver),
+        next(iter(names)),
+    )
     # ?piloto=<nome> reproduz a visão; um nome fora da temporada volta ao líder.
     driver_id = st.selectbox(
         "Piloto",
         list(names),
         format_func=names.get,
         key="piloto",
-        bind="query-params",
+        on_change=select_driver,
     )
 profile = metrics.driver_season(standings, results, driver_id)
 with title:
@@ -166,9 +177,9 @@ with right:
     elif abt is not None:
         st.info("A ABT não tem linhas deste piloto na temporada.")
 
-with st.container(border=True):
+with st.expander("Carreira no lake", expanded=False):
     ui.section(
-        "Carreira no lake",
+        "Histórico por temporada",
         "Todas as temporadas do piloto disponíveis no lake (1980 em diante)",
     )
     try:
@@ -207,7 +218,7 @@ with st.container(border=True):
             st.dataframe(
                 history.sort_values("season", ascending=False),
                 hide_index=True,
-                height=min(38 + 35 * len(history), 740),
+                height=ui.table_height(len(history)),
                 column_config={
                     "season": st.column_config.NumberColumn("Ano", format="%d"),
                     "team": "Equipe",

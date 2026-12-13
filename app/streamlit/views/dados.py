@@ -30,7 +30,7 @@ digraph {
   marts [label="Silver\\nmart_standings\\nmart_driver_round"];
   mlflow [label="MLflow\\nmodelo registrado"];
   api [label="FastAPI\\n/v1/predict"];
-  apps [label="Streamlit · Dash", fillcolor="#1c2b40", color="#3987e5"];
+  apps [label="Streamlit", fillcolor="#1c2b40", color="#3987e5"];
   mysql [label="MySQL\\nespelho", fillcolor="#262624"];
   fastf1 -> raw -> bronze;
   bronze -> stats -> abt; bronze -> champions -> abt; bronze -> marts;
@@ -38,7 +38,7 @@ digraph {
   bronze -> mysql; marts -> mysql [style=dashed];
 }
 """
-st.graphviz_chart(LINEAGE, width="stretch")
+
 
 try:
     infos = [lake.table_info(layer, name) for layer, name in lake.delta_tables()]
@@ -82,54 +82,6 @@ ui.kpis(
         ),
     ]
 )
-
-with st.container(border=True):
-    ui.section(
-        "Catálogo", "Metadados do log Delta · nenhuma tabela é lida por completo"
-    )
-    st.dataframe(
-        catalog.sort_values(["layer", "table"]),
-        hide_index=True,
-        column_order=[
-            "layer",
-            "table",
-            "description",
-            "state",
-            "version",
-            "rows",
-            "columns",
-            "files",
-            "size_mb",
-            "last_write",
-            "operation",
-        ],
-        column_config={
-            "layer": st.column_config.TextColumn("Camada", width="small"),
-            "table": st.column_config.TextColumn("Tabela"),
-            "description": st.column_config.TextColumn("Conteúdo", width="large"),
-            "state": st.column_config.TextColumn(
-                "Estado",
-                help="desatualizada = escrita antes da última ingestão do Bronze; "
-                "legada = fora do DAG",
-            ),
-            "version": st.column_config.NumberColumn("Versão", width="small"),
-            "rows": st.column_config.NumberColumn("Linhas", format="localized"),
-            "columns": st.column_config.NumberColumn("Colunas", width="small"),
-            "files": st.column_config.NumberColumn("Arquivos", width="small"),
-            "size_mb": st.column_config.NumberColumn("MB", format="%.2f"),
-            "last_write": st.column_config.DatetimeColumn(
-                "Última escrita", format="DD/MM/YYYY HH:mm"
-            ),
-            "operation": st.column_config.TextColumn("Operação", width="small"),
-        },
-        height=38 + 35 * len(catalog),
-    )
-    flagged = catalog[catalog["state"].ne("atualizada")]
-    for row in flagged.itertuples():
-        st.caption(
-            f"**{row.table}** está {row.state}: última escrita em "
-            f"{fmt.day(row.last_write)} (versão {row.version})."
-        )
 
 
 def quality_section() -> None:
@@ -206,5 +158,63 @@ def coverage_section() -> None:
 
 with st.container(border=True):
     quality_section()
+
+with st.container(border=True):
+    ui.section(
+        "Catálogo", "Metadados do log Delta · nenhuma tabela é lida por completo"
+    )
+    layer = st.segmented_control(
+        "Camada", ["Todas", "Bronze", "Silver"], default="Todas", required=True
+    )
+    visible_catalog = (
+        catalog if layer == "Todas" else catalog[catalog["layer"].eq(layer.lower())]
+    )
+    st.dataframe(
+        visible_catalog.sort_values(["layer", "table"]),
+        hide_index=True,
+        column_order=[
+            "layer",
+            "table",
+            "description",
+            "state",
+            "version",
+            "rows",
+            "columns",
+            "files",
+            "size_mb",
+            "last_write",
+            "operation",
+        ],
+        column_config={
+            "layer": st.column_config.TextColumn("Camada", width="small"),
+            "table": st.column_config.TextColumn("Tabela"),
+            "description": st.column_config.TextColumn("Conteúdo", width="large"),
+            "state": st.column_config.TextColumn(
+                "Estado",
+                help="desatualizada = escrita antes da última ingestão do Bronze; "
+                "legada = fora do DAG",
+            ),
+            "version": st.column_config.NumberColumn("Versão", width="small"),
+            "rows": st.column_config.NumberColumn("Linhas", format="localized"),
+            "columns": st.column_config.NumberColumn("Colunas", width="small"),
+            "files": st.column_config.NumberColumn("Arquivos", width="small"),
+            "size_mb": st.column_config.NumberColumn("MB", format="%.2f"),
+            "last_write": st.column_config.DatetimeColumn(
+                "Última escrita", format="DD/MM/YYYY HH:mm"
+            ),
+            "operation": st.column_config.TextColumn("Operação", width="small"),
+        },
+        height=ui.table_height(len(visible_catalog)),
+    )
+    flagged = catalog[catalog["state"].ne("atualizada")]
+    for row in flagged.itertuples():
+        st.caption(
+            f"**{row.table}** está {row.state}: última escrita em "
+            f"{fmt.day(row.last_write)} (versão {row.version})."
+        )
+
+
 with st.container(border=True):
     coverage_section()
+with st.expander("Linhagem e arquitetura", expanded=False):
+    st.graphviz_chart(LINEAGE, width="stretch")
