@@ -21,8 +21,8 @@ services:
     restart: unless-stopped
   api-driver-champion:
     build:
-      context: ./app/api/
-      dockerfile: Dockerfile
+      context: .
+      dockerfile: app/api/Dockerfile
     ports:
       - "5002:5002"
     env_file:
@@ -30,8 +30,8 @@ services:
     restart:  unless-stopped
   streamlit:
     build:
-      context: ./app/streamlit/
-      dockerfile: Dockerfile
+      context: .
+      dockerfile: app/streamlit/Dockerfile
     ports:
       - "${STREAMLIT_PORT:-8501}:8501"
     environment:

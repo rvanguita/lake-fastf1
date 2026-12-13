@@ -23,10 +23,12 @@ ENV PYTHONUNBUFFERED=1
 USER airflow
 
 COPY --chown=airflow:root requirements.txt /tmp/requirements.txt
+COPY --chown=airflow:root packages/lake_contracts /tmp/lake-contracts
 
 RUN pip install \
     --no-cache-dir \
     --disable-pip-version-check \
     "apache-airflow==${AIRFLOW_VERSION}" \
     -r /tmp/requirements.txt \
-    && rm /tmp/requirements.txt
+    /tmp/lake-contracts \
+    && rm -rf /tmp/requirements.txt /tmp/lake-contracts

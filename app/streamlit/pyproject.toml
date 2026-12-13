@@ -4,12 +4,13 @@ version = "0.1.0"
 description = "Lake FastF1 · Paddock — Streamlit dashboard"
 requires-python = ">=3.13"
 dependencies = [
+    "lake-contracts",
     "deltalake>=1.6.2",
     "pandas>=2.0.0,<3.0.0",
     "plotly>=5.0.0",
     "pyarrow>=19",
     "requests>=2.31.0",
-    "streamlit>=1.61.1",
+    "streamlit>=1.62.0",
 ]
 
 [dependency-groups]
@@ -35,3 +36,6 @@ pythonpath = ["."]
 [tool.ruff.lint.isort]
 known-first-party = ["charts", "fmt", "lake", "main", "metrics", "model_api", "ui"]
 
+
+[tool.uv.sources]
+lake-contracts = { path = "../../packages/lake_contracts" }
