@@ -10,7 +10,8 @@ COPY packages/lake_contracts /app/packages/lake_contracts
 COPY app/streamlit/pyproject.toml app/streamlit/uv.lock ./
 RUN uv sync --frozen --no-dev
 COPY app/streamlit/.streamlit ./.streamlit
-COPY app/streamlit/*.py ./
+COPY app/streamlit/main.py ./
+COPY app/streamlit/paddock ./paddock
 COPY app/streamlit/views ./views
 EXPOSE 8501
 CMD ["streamlit", "run", "main.py", "--server.address=0.0.0.0", "--server.port=8501"]

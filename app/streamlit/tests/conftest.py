@@ -1,13 +1,19 @@
 """Mini-lake Delta coerente para os testes (sem Spark, API ou dados reais).
 
-Temporada 2024, três etapas, equipes Blue (a, b) e Green (c, d):
-- R1: a vence de P2 no grid; b P2 saindo da pole; c abandona.
-- R2: b vence da pole; sprint b 8 / a 7; d estreia e não larga (DNS).
-- R3: a vence da pole; c P2 saindo de P4; b abandona.
-Final: a 75, b 51, c 33, d 0. Em 2023, uma etapa: b 25, a 18.
-A ABT tem d em 2024-03-01, antes da estreia (deve ficar fora dos candidatos).
+Temporada 2024, três rodadas, equipes Blue (a, b) e Green (c, d):
+- R1 (01/03): a vence largando em 2º; b 2º saindo da pole (+2,5 s); c abandona (motor).
+- R2 (sprint 09/03: b 8, a 7; corrida 10/03): b vence da pole; a 2º; c 3º; d estreia e
+  não larga (DNS).
+- R3 (20/03): a vence da pole; c 2º uma volta atrás ("Lapped") saindo de 4º; b abandona
+  (colisão).
+Final: a 75, b 51, c 33, d 0. Em 2023, uma rodada: b 25, a 18 (cobertura parcial).
+
+A ABT tem datas 01/03, 09/03 (sprint), 10/03 e 20/03 com os quatro pilotos; d aparece antes
+da estreia e deve ficar fora dos candidatos até 10/03. A API simulada dá a cada piloto uma
+chance proporcional a `qty_1place_r_20 + 1` (valores em ABT_SIGNAL).
 """
 
+import json
 from datetime import date, datetime
 from pathlib import Path
 
@@ -15,10 +21,9 @@ import pandas as pd
 import pyarrow as pa
 import pytest
 from deltalake import write_deltalake
+from lake_contracts import TABLES, WINDOWS
 
-import lake
-import metrics
-import model_api
+from paddock import api, drivers, lake
 
 DRIVERS = {
     "a": ("Ana Alpha", "ALP", "blue", "Blue", "3671C6"),
@@ -32,22 +37,32 @@ EVENTS = {
     (2024, 2): (date(2024, 3, 10), "GP Dois"),
     (2024, 3): (date(2024, 3, 20), "GP Três"),
 }
-# season, round, driver, points, order, grid, finish, status, started
+SPRINT_DATE = date(2024, 3, 9)
+# season, round, driver, points, order, grid, finish, status, started, Status, Time, Laps
 RACES = [
-    (2023, 1, "b", 25.0, 1, 1, 1, "FINISHED", True),
-    (2023, 1, "a", 18.0, 2, 2, 2, "FINISHED", True),
-    (2024, 1, "a", 25.0, 1, 2, 1, "FINISHED", True),
-    (2024, 1, "b", 18.0, 2, 1, 2, "FINISHED", True),
-    (2024, 1, "c", 0.0, 3, 3, None, "DNF", True),
-    (2024, 2, "b", 25.0, 1, 1, 1, "FINISHED", True),
-    (2024, 2, "a", 18.0, 2, 3, 2, "FINISHED", True),
-    (2024, 2, "c", 15.0, 3, 2, 3, "FINISHED", True),
-    (2024, 2, "d", 0.0, 4, None, None, "DNS", False),
-    (2024, 3, "a", 25.0, 1, 1, 1, "FINISHED", True),
-    (2024, 3, "c", 18.0, 2, 4, 2, "FINISHED", True),
-    (2024, 3, "b", 0.0, 3, 2, None, "DNF", True),
+    (2023, 1, "b", 25.0, 1, 1, 1, "FINISHED", True, "Finished", 5000.0, 50),
+    (2023, 1, "a", 18.0, 2, 2, 2, "FINISHED", True, "Finished", 3.0, 50),
+    (2024, 1, "a", 25.0, 1, 2, 1, "FINISHED", True, "Finished", 5400.0, 58),
+    (2024, 1, "b", 18.0, 2, 1, 2, "FINISHED", True, "Finished", 2.5, 58),
+    (2024, 1, "c", 0.0, 3, 3, None, "DNF", True, "Engine", None, 20),
+    (2024, 2, "b", 25.0, 1, 1, 1, "FINISHED", True, "Finished", 5300.0, 57),
+    (2024, 2, "a", 18.0, 2, 3, 2, "FINISHED", True, "Finished", 1.234, 57),
+    (2024, 2, "c", 15.0, 3, 2, 3, "FINISHED", True, "Finished", 10.5, 57),
+    (2024, 2, "d", 0.0, 4, None, None, "DNS", False, "Did not start", None, 0),
+    (2024, 3, "a", 25.0, 1, 1, 1, "FINISHED", True, "Finished", 5500.0, 58),
+    (2024, 3, "c", 18.0, 2, 4, 2, "FINISHED", True, "Lapped", 25.0, 57),
+    (2024, 3, "b", 0.0, 3, 2, None, "DNF", True, "Collision", None, 30),
 ]
-SPRINTS = [(2024, 2, "b", 8.0), (2024, 2, "a", 7.0)]
+SPRINTS = [(2024, 2, "b", 8.0, 1800.0, 19), (2024, 2, "a", 7.0, 0.8, 19)]
+ABT_DATES = [date(2024, 3, 1), SPRINT_DATE, date(2024, 3, 10), date(2024, 3, 20)]
+# qty_1place_r_20 por data (a, b, c, d): a API simulada usa (valor + 1) / soma.
+ABT_SIGNAL = {
+    date(2024, 3, 1): (3, 2, 1, 0),
+    SPRINT_DATE: (2, 3, 1, 0),
+    date(2024, 3, 10): (3, 4, 2, 0),
+    date(2024, 3, 20): (5, 2, 2, 0),
+}
+FEATURES = ["qty_1place_r_20", "total_points_20", "avg_position_5"]
 
 
 def _driver_columns(driver_id: str) -> dict:
@@ -64,7 +79,18 @@ def _driver_columns(driver_id: str) -> dict:
 
 def build_driver_round() -> pd.DataFrame:
     rows = []
-    for season, number, driver, points, order, grid, finish, status, started in RACES:
+    for (
+        season,
+        number,
+        driver,
+        points,
+        order,
+        grid,
+        finish,
+        status,
+        started,
+        *_,
+    ) in RACES:
         event_date, event = EVENTS[(season, number)]
         rows.append(
             {
@@ -93,7 +119,7 @@ def build_standings() -> pd.DataFrame:
         points[(season, number, driver)] = (
             points.get((season, number, driver), 0) + value
         )
-    for season, number, driver, value in SPRINTS:
+    for season, number, driver, value, *_ in SPRINTS:
         points[(season, number, driver)] += value
     rows = []
     for season in (2023, 2024):
@@ -128,27 +154,37 @@ def build_standings() -> pd.DataFrame:
 
 
 def build_bronze() -> pd.DataFrame:
-    rows = []
-    sessions = [(*race[:4], "Race") for race in RACES] + [
-        (*sprint, "Sprint") for sprint in SPRINTS
+    sessions = [
+        (season, number, driver, points, "Race", source, time, laps)
+        for season, number, driver, points, *_, source, time, laps in RACES
+    ] + [
+        (season, number, driver, points, "Sprint", "Finished", time, laps)
+        for season, number, driver, points, time, laps in SPRINTS
     ]
-    for season, number, driver, points, mode in sessions:
-        name, _, _, team, color = DRIVERS[driver]
-        event_date, _ = EVENTS[(season, number)]
+    rows = []
+    for season, number, driver, points, mode, source, time, laps in sessions:
+        name, _, team_id, team, color = DRIVERS[driver]
+        event_date, event = EVENTS[(season, number)]
+        when = SPRINT_DATE if mode == "Sprint" else event_date
         rows.append(
             {
                 "Year": season,
                 "RoundNumber": number,
                 "Mode": mode,
-                "Date": datetime.combine(event_date, datetime.min.time()),
+                "Date": datetime.combine(when, datetime.min.time()),
+                "EventName": event,
                 "DriverId": driver,
                 "FullName": name,
+                "DriverNumber": str(ord(driver) - 96),
+                "HeadshotUrl": "",
+                "CountryCode": "BRA",
+                "TeamId": team_id,
                 "TeamName": team,
                 "TeamColor": color,
                 "Points": points,
-                "DriverNumber": str(ord(driver) - 96),
-                "HeadshotUrl": "",
-                "CountryCode": "",
+                "Status": source,
+                "Time": time,
+                "Laps": float(laps),
             }
         )
     return pd.DataFrame(rows)
@@ -156,61 +192,112 @@ def build_bronze() -> pd.DataFrame:
 
 def build_abt() -> pd.DataFrame:
     rows = []
-    for dt_ref, drivers in [
-        (date(2024, 3, 1), "abcd"),
-        (date(2024, 3, 10), "abcd"),
-        (date(2024, 3, 20), "abcd"),
-    ]:
-        for index, driver in enumerate(drivers):
+    for dt_ref in ABT_DATES:
+        for index, driver in enumerate("abcd"):
             row = {"dt_ref": dt_ref, "DriverId": driver, "flChampion": 0}
-            for metric in metrics.WINDOW_METRICS:
-                for window in metrics.WINDOWS:
+            for metric in drivers.FORM_METRICS:
+                for window in WINDOWS:
                     row[f"{metric}_{window}"] = float(window - index)
-            row["qty_1place_r_20"] = float(3 - index)
+            row["qty_1place_r_20"] = float(ABT_SIGNAL[dt_ref][index])
             rows.append(row)
     return pd.DataFrame(rows)
 
 
+def build_champions() -> pd.DataFrame:
+    return pd.DataFrame(
+        {
+            "Year": [2023, 2024],
+            "DriverId": ["b", "a"],
+            "total_points": [25.0, 75.0],
+            "wins": [1, 2],
+            "second_places": [0, 1],
+            "third_places": [0, 0],
+            "rank_driver": [1, 1],
+        }
+    )
+
+
+BUILDERS = {
+    "bronze/results": build_bronze,
+    "silver/mart_standings": build_standings,
+    "silver/mart_driver_round": build_driver_round,
+    "silver/champions": build_champions,
+    "silver/tb_abt": build_abt,
+}
+
+
+def _write(path: Path, frame: pd.DataFrame) -> None:
+    write_deltalake(str(path), pa.Table.from_pandas(frame, preserve_index=False))
+
+
 def write_lake(root: Path) -> Path:
-    tables = {
-        ("bronze", "results"): build_bronze(),
-        ("silver", "mart_standings"): build_standings(),
-        ("silver", "mart_driver_round"): build_driver_round(),
-        ("silver", "champions"): pd.DataFrame(
-            {
-                "Year": [2023, 2024],
-                "DriverId": ["b", "a"],
-                "total_points": [25.0, 75.0],
-                "wins": [1, 2],
-                "second_places": [0, 1],
-                "third_places": [0, 0],
-                "rank_driver": [1, 1],
-            }
-        ),
-        ("silver", "tb_abt"): build_abt(),
-    }
-    for (layer, name), frame in tables.items():
-        write_deltalake(
-            str(root / layer / name), pa.Table.from_pandas(frame, preserve_index=False)
-        )
+    for name, build in BUILDERS.items():
+        _write(root / name, build())
     raw = root / "raw" / "results"
     raw.mkdir(parents=True)
     build_bronze().head(2).to_parquet(raw / "2024_01_R.parquet")
     return root
 
 
+def write_release(root: Path, release_id: str = "r1") -> Path:
+    """Release publicado válido para `lake_contracts`: as 11 tabelas, manifesto e ponteiro."""
+    tables = {}
+    for name in TABLES:
+        relative = f"releases/{release_id}/{name}"
+        build = BUILDERS.get(
+            name, lambda: pd.DataFrame({"DriverId": ["a"], "value": [1.0]})
+        )
+        _write(root / relative, build())
+        tables[name] = {"path": relative, "version": 0}
+    directory = root / "releases" / release_id
+    manifest = {
+        "schema_version": 1,
+        "release_id": release_id,
+        "tables": tables,
+        "quality": {"status": "passed"},
+        "created_at": "2024-03-21T00:00:00+00:00",
+        "code_revision": "abc1234",
+        "mode": "incremental",
+        "reference_year": 2024,
+        "inventory": {
+            "2024_01_R": {"hash": "h1", "rows": 3, "year": 2024},
+            "2024_02_S": {"hash": "h2", "rows": 2, "year": 2024},
+        },
+    }
+    (directory / "manifest.json").write_text(json.dumps(manifest))
+    (directory / "published.json").write_text(
+        json.dumps({"published_at": "2024-03-21"})
+    )
+    (root / "current.json").write_text(json.dumps({"release_id": release_id}))
+    return root
+
+
 def clear_caches() -> None:
-    for cached in (lake._read, lake._version, model_api._get, model_api._post):
-        cached.clear()
+    lake.clear_caches()
+    api.clear_caches()
+
+
+@pytest.fixture(autouse=True)
+def _isolated_caches(monkeypatch):
+    monkeypatch.delenv("LAKE_READ_MODE", raising=False)
+    clear_caches()
+    yield
+    clear_caches()
 
 
 @pytest.fixture
 def lake_root(tmp_path, monkeypatch):
     root = write_lake(tmp_path / "data")
     monkeypatch.setenv("LAKE_ROOT", str(root))
-    clear_caches()
-    yield root
-    clear_caches()
+    return root
+
+
+@pytest.fixture
+def published_root(tmp_path, monkeypatch):
+    root = write_release(tmp_path / "published")
+    monkeypatch.setenv("LAKE_ROOT", str(root))
+    monkeypatch.setenv("LAKE_READ_MODE", "published")
+    return root
 
 
 @pytest.fixture

@@ -15,7 +15,7 @@ O sistema organiza resultados FastF1 em um lakehouse local, produz features e ma
 | Orquestração | [data_pipeline.py](../dags/data_pipeline.py): DAG Airflow e dependências entre camadas |
 | Treino | [train_driver_champion.py](../src/train_driver_champion.py): preparação, backtests, calibração e registro |
 | Serving | [API](../app/api/main.py): carregamento de modelo, previsão e explicação |
-| Paddock | [Streamlit](../app/streamlit/): marts, análises por piloto, previsão e catálogo |
+| Paddock | [Streamlit](../app/streamlit/): temporada, corridas, pilotos, previsão, model card e catálogo |
 | Integrações | [sender_local.py](../src/sender_local.py) para MySQL; [sender.py](../src/sender.py) para S3 |
 
 Não existe um backend único para todas as análises: os dashboards leem Delta diretamente, sem Spark, via `deltalake`/Arrow/pandas. A API é necessária para previsões e metadados do modelo.
@@ -124,7 +124,7 @@ Implementação em [app/api/main.py](../app/api/main.py). A aplicação declara 
 
 ### 5.1 Previsões
 
-`values` é uma lista de dicionários. Cada linha precisa de `id` e todas as features de `/model_info`. Recomenda-se enviar `prediction_group` explicitamente; sem ele, a API usa o prefixo de `id` anterior ao último `_`. O Streamlit enviam grupo por data e IDs no formato `data:piloto`.
+`values` é uma lista de dicionários. Cada linha precisa de `id` e todas as features de `/model_info`. Recomenda-se enviar `prediction_group` explicitamente; sem ele, a API usa o prefixo de `id` anterior ao último `_`. O Streamlit envia o grupo por data e IDs no formato `data:piloto`.
 
 Exemplo ilustrativo para **um modelo hipotético com features `f1` e `f2`**; não é um payload pronto para o modelo registrado:
 
@@ -198,18 +198,18 @@ sequenceDiagram
     D-->>U: Analise ou estado de indisponibilidade
 ```
 
-O diagrama resume as dependências; a ordem das leituras varia por página. Só as páginas de previsão consultam a API. O Streamlit consultam versões Delta em janelas de 60 segundos e incluem versão, projeção e filtros nas chaves de cache; não há invalidação coordenada entre tabelas/processos.
+O diagrama resume as dependências; a ordem das leituras varia por página. Só as páginas Previsão e Modelo consultam a API. No modo `legacy` (padrão), o Streamlit consulta versões Delta em janelas de 60 segundos e inclui versão, projeção e filtros nas chaves de cache; não há invalidação coordenada entre tabelas/processos. Com `LAKE_READ_MODE=published`, cada tabela é lida na versão fixada pelo manifesto do release em `current.json` (`lake_contracts`), o que dá leituras coerentes entre tabelas.
 
 |  Aspecto  |  Paddock / Streamlit  |
 | --- | --- |
-|  Organização  |  `views/`, `metrics`, `charts`, `lake`, `model_api`, `ui` e `fmt`  |
-|  Estado  |  `?ano=` e `?piloto=` vinculados aos widgets  |
+|  Organização  |  `main.py` (navegação no topo e cabeçalho), `views/` (seis páginas) e o pacote `paddock/`: `lake`, `data`, `api`, módulos pandas puros (`season`, `drivers`, `forecast`, `features`, `quality`), `charts`, `components`, `theme` e `fmt`  |
+|  Estado  |  `?ano=` (mantido entre páginas), `?gp=`, `?piloto=`, `?vs=` e `?ref=` vinculados aos widgets com `bind="query-params"`  |
 |  Fonte descritiva  |  Marts Silver, Bronze e catálogo  |
-|  Previsão  |  ABT; último snapshot com intervalos, histórico sem intervalos; explicação individual  |
-|  Cache HTTP  |  GET: 300 s; POST: 600 s, até 16 entradas  |
-|  Falha da API  |  Página de previsão informa motivo; outras páginas continuam acessíveis  |
+|  Previsão  |  ABT; uma chamada por temporada com intervalos para todas as datas; explicação individual por família ou feature  |
+|  Cache HTTP  |  GET: 300 s; previsão: 600 s, até 24 entradas; explicação: 600 s, até 64 entradas  |
+|  Falha da API  |  Previsão e Modelo informam o motivo; as outras páginas continuam acessíveis  |
 
-O cliente Streamlit valida features, conjunto de IDs e domínio, mas não verifica explicitamente a soma por grupo; sua verificação semântica ocorre depois do cache HTTP. Falhas de transporte levantadas durante as chamadas não são cacheadas, mas um objeto HTTP 200 inválido semanticamente pode permanecer no cache Streamlit até expiração.
+O cliente Streamlit valida as previsões com `lake_contracts.validate_predictions` **dentro** da função cacheada: cada ID exatamente uma vez, probabilidades e intervalos em [0, 1] e soma 1 por `prediction_group`. Falhas de transporte e respostas HTTP 200 fora do contrato levantam exceção e, por isso, não entram no cache.
 
 
 ## 7. Configuração e execução
@@ -220,7 +220,7 @@ São necessários Python 3.13+ e `uv` para desenvolvimento; Java 17 para os est�
 |---|---|
 | Lake do pipeline | `PATH_RAW`, `PATH_BRONZE`, `PATH_SILVER`, `PATH_QUERIES` |
 | MLflow/API | `MLFLOW_URI`, `MLFLOW_MODEL_REGISTERED`, `MLFLOW_EXPERIMENT_NAME`, `API_PORT`, `MODEL_CACHE_TTL`; lista adicional opcional `MODEL_SKOPS_TRUSTED_TYPES` |
-| Streamlit | `LAKE_ROOT` e `API_URL`; `STREAMLIT_PORT` controla a porta publicada no Compose |
+| Streamlit | `LAKE_ROOT`, `LAKE_READ_MODE` (`legacy` ou `published`) e `API_URL`; `STREAMLIT_PORT` controla a porta publicada no Compose |
 | MySQL | `MYSQL_HOST`, `MYSQL_PORT`, `MYSQL_USER`, `MYSQL_PASSWORD`, `MYSQL_ID_TABLE` |
 | S3/Airflow | `AWS_KEY`, `AWS_SECRET_KEY`, `REGION_NAME`; `AIRFLOW_PORT` e `AIRFLOW_UID` |
 
@@ -282,11 +282,11 @@ Airflow fornece estado/logs por tarefa e linhagem declarada; Delta oferece hist�
 |---|---|---|
 | RF-001 | Extrator FastF1 | [test_extract_data](../tests/test_extract_data.py): seleção, arquivos existentes, nomes e transformação com fonte simulada |
 | RF-002, RF-003 | Spark/helpers, SQL e Silver | [test_spark_helpers](../tests/test_spark_helpers.py) e [test_silver_sql](../tests/test_silver_sql.py): escrita simulada, leitura/formatação SQL e reuso de cache; não executam a semântica SQL em Spark |
-| RF-004, RF-009 | Paddock, marts e verificações | [test_metrics](../app/streamlit/tests/test_metrics.py), [test_lake](../app/streamlit/tests/test_lake.py), [test_app](../app/streamlit/tests/test_app.py): fixtures Delta, qualidade e páginas com AppTest |
+| RF-004, RF-009 | Paddock, marts e verificações | [test_season](../app/streamlit/tests/test_season.py), [test_drivers](../app/streamlit/tests/test_drivers.py), [test_forecast](../app/streamlit/tests/test_forecast.py), [test_features_quality](../app/streamlit/tests/test_features_quality.py), [test_lake](../app/streamlit/tests/test_lake.py), [test_app](../app/streamlit/tests/test_app.py): fixtures Delta, release publicado, qualidade e páginas com AppTest |
 | RF-006, RNF-001 | Preparação e artefato do modelo | [test_training](../tests/test_training.py): exclusão do ano corrente, normalização e reabertura skops; não cobre treino/backtest completo |
 | RF-007, RF-008, RNF-005 | API legada/versionada | [test_api](../app/api/tests/test_api.py): contratos, normalização, intervalos, cache e carregamento; explicação SHAP é simulada no teste de rota |
 | RF-010 | MySQL/S3 | [test_sender_local](../tests/test_sender_local.py): descoberta e engine; [test_sender_s3](../tests/test_sender_s3.py): upload/exclusão e preservação em erro; sem integração real |
-| RNF-002, RNF-003 | Repositórios e clientes | [test_model_api](../app/streamlit/tests/test_model_api.py) e testes de lake/páginas: falhas, filtros, versões e contratos |
+| RNF-002, RNF-003 | Repositórios e clientes | [test_api](../app/streamlit/tests/test_api.py) e testes de lake/páginas: falhas, respostas fora do contrato fora do cache, filtros, versões e contratos |
 | RNF-004 | Projetos `uv` e CI | [workflow](../.github/workflows/tests.yml): três suítes pytest, Ruff lint e format check |
 | RNF-006 | Configuração/volumes | [gitignore](../.gitignore), [Compose](../docker-compose.yml) e template `.env`; evidência estática, sem teste de controle de acesso |
 | RF-011 a RF-013 | Evoluções propostas | Sem implementação/testes dedicados; cenários de aceite definidos na seção seguinte |

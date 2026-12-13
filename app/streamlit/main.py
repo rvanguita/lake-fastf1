@@ -1,85 +1,91 @@
-"""Lake FastF1 · Paddock — ponto de entrada do Streamlit."""
+"""Paddock: ponto de entrada do Streamlit (navegação, cabeçalho e temporada).
+
+A temporada é um widget do script principal ligado à URL (`?ano=`): ele sobrevive à troca
+de página e cada página lê o valor com `components.season()`.
+"""
 
 import streamlit as st
 
-import lake
-import ui
+from paddock import components, data, fmt, lake, theme
 
 st.set_page_config(
-    page_title="Lake FastF1 · Paddock",
+    page_title="Paddock · Lake FastF1",
     page_icon=":material/sports_motorsports:",
     layout="wide",
+    initial_sidebar_state="collapsed",
 )
 
-PAGES = {
-    "Temporada": st.Page("views/temporada.py", title="Temporada", default=True),
-    "Pilotos": st.Page("views/pilotos.py", title="Pilotos", url_path="pilotos"),
-    "Previsões": st.Page("views/previsao.py", title="Previsões", url_path="previsao"),
-    "Dados": st.Page("views/dados.py", title="Dados", url_path="dados"),
-}
-page = st.navigation(list(PAGES.values()), position="hidden")
-active_label = next(
-    label for label, target in PAGES.items() if target.url_path == page.url_path
-)
-if st.session_state.get("_rendered_route") != page.url_path:
-    st.session_state["main_navigation"] = ui.TAB_LABELS[active_label]
-st.session_state["_rendered_route"] = page.url_path
+PAGES = [
+    st.Page(
+        "views/visao_geral.py",
+        title="Visão geral",
+        icon=":material/leaderboard:",
+        default=True,
+    ),
+    st.Page(
+        "views/corridas.py",
+        title="Corridas",
+        icon=":material/flag:",
+        url_path="corridas",
+    ),
+    st.Page(
+        "views/pilotos.py",
+        title="Pilotos",
+        icon=":material/person:",
+        url_path="pilotos",
+    ),
+    st.Page(
+        "views/previsao.py",
+        title="Previsão",
+        icon=":material/insights:",
+        url_path="previsao",
+    ),
+    st.Page(
+        "views/modelo.py",
+        title="Modelo",
+        icon=":material/model_training:",
+        url_path="modelo",
+    ),
+    st.Page(
+        "views/dados.py", title="Dados", icon=":material/database:", url_path="dados"
+    ),
+]
+page = st.navigation(PAGES, position="top")
+st.html(theme.CSS)
 
-ui.styles()
-st.caption("PADDOCK · LAKE FASTF1")
-tabs = st.tabs(
-    list(ui.TAB_LABELS.values()),
-    key="main_navigation",
-    default=ui.TAB_LABELS[active_label],
-    on_change="rerun",
-)
-selected = next(
-    label
-    for label, visual in ui.TAB_LABELS.items()
-    if visual == st.session_state["main_navigation"]
-)
-if selected != active_label:
-    st.switch_page(PAGES[selected], query_params=st.query_params.to_dict())
+try:
+    seasons = data.seasons()
+    updated = data.last_event()
+    st.session_state.pop(components.LAKE_ERROR, None)
+except lake.LakeUnavailable as exc:
+    seasons, updated = [], None
+    st.session_state[components.LAKE_ERROR] = str(exc)
 
-
-@st.cache_data(ttl=300, show_spinner=False)
-def _seasons(path: str, version: int) -> list[int]:
-    del path, version  # chave de cache: outra tabela ou nova versão refazem a lista
-    frame = lake.read("silver", "mart_standings", columns=["season"])
-    return sorted(frame["season"].astype(int).unique().tolist(), reverse=True)
-
-
-def select_season():
-    st.query_params["ano"] = str(st.session_state["ano"])
-
-
-with st.sidebar:
-    st.markdown("### :material/sports_motorsports: Lake FastF1")
-    st.caption("Resultados FastF1 → Delta Lake → modelo de campeão")
-    try:
-        seasons = _seasons(
-            lake.table_path("silver", "mart_standings"),
-            lake.version("silver", "mart_standings"),
-        )
-    except lake.LakeUnavailable as exc:
-        st.error(str(exc), icon=":material/cloud_off:")
-        seasons = []
-    # O valor vai para a URL (?ano=), então qualquer visão pode ser compartilhada.
-    if seasons:
-        requested = st.query_params.get("ano", str(seasons[0]))
-        selected_year = next(
-            (year for year in seasons if str(year) == requested), seasons[0]
-        )
-        st.session_state["ano"] = selected_year
-        st.selectbox("Temporada", seasons, key="ano", on_change=select_season)
-        select_season()
-    st.divider()
-    st.caption(
-        "Pontos somam Race e Sprint. A classificação é reconstruída dos resultados "
-        "no lake e não substitui o resultado oficial do campeonato."
+with st.container(horizontal=True, vertical_alignment="center", key="topbar"):
+    st.markdown(
+        ":material/sports_motorsports: **Paddock** :gray[· Fórmula 1 no Lake FastF1]",
+        width="content",
     )
+    st.space("stretch")
+    if seasons:
+        st.badge(
+            f"Dados até {fmt.day(updated)}",
+            icon=":material/update:",
+            color="gray",
+            help="Data da última etapa presente nos marts do Silver.",
+        )
+        st.selectbox(
+            "Temporada",
+            seasons,
+            key="ano",
+            bind="query-params",
+            format_func=str,
+            label_visibility="collapsed",
+            width=110,
+            help="Temporada analisada em todas as páginas (vai para a URL como ?ano=).",
+        )
+    else:
+        st.badge("Lake indisponível", icon=":material/cloud_off:", color="orange")
+    components.glossary()
 
-if not seasons and active_label != "Dados":
-    st.stop()
-with tabs[list(PAGES).index(active_label)]:
-    page.run()
+page.run()

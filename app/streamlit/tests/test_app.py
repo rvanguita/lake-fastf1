@@ -1,17 +1,56 @@
+"""Páginas renderizadas com AppTest sobre o mini-lake; a API é simulada via `requests`."""
+
 import json
 from pathlib import Path
 
 import pytest
 import requests
+from conftest import FEATURES
 from streamlit.testing.v1 import AppTest
 
-import charts
-import metrics
-import model_api
-import ui
+from paddock import api, settings
 
 MAIN = str(Path(__file__).resolve().parents[1] / "main.py")
-FEATURES = ["qty_1place_r_20"]
+DESCRIPTIVE = [
+    "views/visao_geral.py",
+    "views/corridas.py",
+    "views/pilotos.py",
+    "views/dados.py",
+]
+FULL_CARD = {
+    "status": "validated",
+    "trained_through": 2023,
+    "training_seasons": [2000, 2023],
+    "validation_strategy": "rolling_origin_by_season",
+    "probability_calibration": "sigmoid_on_latest_completed_season",
+    "baseline": "recent_points_20_sessions",
+    "evaluations": [
+        {
+            "season": 2022,
+            "top1_accuracy": 0.8,
+            "baseline_accuracy": 0.6,
+            "roc_auc": 0.9,
+            "brier": 0.05,
+            "log_loss": 0.2,
+            "snapshots": 22,
+        },
+        {
+            "season": 2023,
+            "top1_accuracy": 0.7,
+            "baseline_accuracy": 0.7,
+            "roc_auc": 0.85,
+            "brier": 0.06,
+            "log_loss": 0.25,
+            "snapshots": 22,
+        },
+    ],
+    "calibration": [
+        {"predicted": 0.1, "observed": 0.12},
+        {"predicted": 0.8, "observed": 0.7},
+    ],
+    "limitations": ["Somente teste."],
+    "generated_at": "2024-01-02T00:00:00+00:00",
+}
 
 
 def reply(body, status=200):
@@ -23,26 +62,47 @@ def reply(body, status=200):
 
 @pytest.fixture
 def api_online(monkeypatch):
+    """Instala a API simulada; devolve a lista de chamadas. `card` troca o model card."""
+    calls = []
+    state = {"card": {"status": "experimental", "limitations": ["Somente teste."]}}
+
     def get(url, **_):
+        calls.append(url)
         if url.endswith("/model_info"):
-            return reply({"features": FEATURES, "importances": {FEATURES[0]: 1.0}})
-        return reply({"status": "experimental", "limitations": ["Somente teste."]})
+            return reply(
+                {
+                    "n_features": len(FEATURES),
+                    "features": FEATURES,
+                    "importances": dict(zip(FEATURES, [0.5, 0.3, 0.2], strict=True)),
+                }
+            )
+        return reply(state["card"])
 
     def post(url, data, **_):
+        calls.append(url)
         rows = json.loads(data)["values"]
         if url.endswith("/v1/explain"):
-            row = rows[0]
             return reply(
                 {
                     "explanations": {
-                        row["id"]: {
+                        rows[0]["id"]: {
                             "base_value": 0.1,
                             "contributions": [
                                 {
                                     "feature": FEATURES[0],
                                     "value": 3.0,
                                     "contribution": 0.2,
-                                }
+                                },
+                                {
+                                    "feature": FEATURES[1],
+                                    "value": 40.0,
+                                    "contribution": 0.05,
+                                },
+                                {
+                                    "feature": FEATURES[2],
+                                    "value": 6.0,
+                                    "contribution": -0.1,
+                                },
                             ],
                         }
                     }
@@ -63,8 +123,24 @@ def api_online(monkeypatch):
                 }
         return reply({"predictions": predictions, "metadata": {}})
 
-    monkeypatch.setattr(model_api.requests, "get", get)
-    monkeypatch.setattr(model_api.requests, "post", post)
+    monkeypatch.setattr(api.requests, "get", get)
+    monkeypatch.setattr(api.requests, "post", post)
+
+    def install(card=None):
+        if card is not None:
+            state["card"] = card
+        return calls
+
+    return install
+
+
+@pytest.fixture
+def api_offline(monkeypatch):
+    def down(*_, **__):
+        raise requests.ConnectionError("down")
+
+    monkeypatch.setattr(api.requests, "get", down)
+    monkeypatch.setattr(api.requests, "post", down)
 
 
 def run(page=None, **params):
@@ -72,7 +148,7 @@ def run(page=None, **params):
     app = AppTest.from_file(MAIN, default_timeout=60)
     if page:
         app.run()
-        app.switch_page(page)  # a troca de página limpa a URL; os params vêm depois
+        app.switch_page(page)
     for key, value in params.items():
         app.query_params[key] = value
     app.run()
@@ -81,132 +157,172 @@ def run(page=None, **params):
 
 
 def metric(app, label):
-    return next(item.value for item in app.metric if item.label == label)
+    return next(item for item in app.metric if item.label == label)
 
 
-def test_season_page(lake_root):
+def badges(app):
+    return " ".join(item.value for item in app.markdown if "-badge[" in item.value)
+
+
+def test_overview_defaults_to_latest_season(lake_root):
     app = run()
     assert app.title[0].value == "Temporada 2024"
-    assert metric(app, "Líder em pontos") == "A. Alpha"
-    assert metric(app, "Vantagem") == "24 pts"
-    assert metric(app, "Vencedor") == "A. Alpha"  # último GP selecionado
+    assert metric(app, "Líder").value == "A. Alpha"
+    assert metric(app, "Vantagem").value == "24 pts"
+    assert metric(app, "Vencedores diferentes").value == "2"
+    assert "Encerrada" in badges(app)
+    assert "**Ana Alpha** lidera" in next(
+        m.value for m in app.markdown if "Leitura rápida" in m.value
+    )
+    table = app.dataframe[0].value
+    assert table["Piloto"].tolist()[:2] == ["Ana Alpha", "Bruno Beta"]
+    assert table["Δ"].tolist()[:2] == ["▲ 1", "▼ 1"]
+    assert not app.warning
 
 
-def test_season_comes_from_url(lake_root):
+def test_partial_season_shows_callout(lake_root):
     app = run(ano="2023")
     assert app.title[0].value == "Temporada 2023"
-    assert metric(app, "Líder em pontos") == "B. Beta"
+    assert metric(app, "Líder").value == "B. Beta"
+    assert "Cobertura parcial" in badges(app)
+    assert app.warning[0].value.startswith("O lake tem só 1 corridas de 2023")
+
+
+def test_title_fight_controls(lake_root):
+    app = run()
+    app.segmented_control(key="modo_disputa").set_value("rank").run()
+    app.pills(key="top_disputa").set_value("Top 3").run()
+    assert not app.exception
+
+
+def test_season_persists_across_pages(lake_root):
+    app = run(ano="2023")
+    app.switch_page("views/corridas.py").run()
+    assert app.title[0].value == "Corridas de 2023"
+    app.switch_page("views/visao_geral.py").run()
+    assert app.title[0].value == "Temporada 2023"
+
+
+def test_races_page_follows_gp_param(lake_root):
+    app = run("views/corridas.py", gp="R01 · GP Um")
+    assert app.title[0].value == "Corridas de 2024"
+    assert metric(app, "1º lugar").value == "A. Alpha"
+    assert metric(app, "Margem da vitória").value == "2,5 s"
+    assert metric(app, "Pole").delta == "terminou em 2º"
+    result = app.dataframe[0].value
+    assert result["Situação"].tolist()[-1] == "Abandono · Motor"
+    latest = run("views/corridas.py")  # sem ?gp=: o GP mais recente
+    assert metric(latest, "Maior recuperação").value == "+2"
+    assert metric(latest, "Abandonos").delta == "de 3 largadas"
 
 
 def test_driver_page_follows_url(lake_root):
-    app = run("views/pilotos.py", piloto="Bruno Beta")  # o bind usa o rótulo exibido
+    app = run("views/pilotos.py", piloto="Bruno Beta", vs="Carla Gamma")
     assert app.title[0].value == "Bruno Beta"
-    assert metric(app, "Vitórias") == "1"
-    assert metric(app, "À frente na corrida") == "1/3"
+    assert metric(app, "Vitórias").value == "1"
+    assert metric(app, "Posição").delta == "24 pts atrás do líder"
+    assert app.selectbox(key="vs").value == "Carla Gamma"
+    form, career = app.dataframe[0].value, app.dataframe[1].value
+    assert form["window"].tolist()[0] == "Últimas 5 rodadas"
+    assert career["Temporada"].tolist() == [2024, 2023]
+    assert career["Cobertura"].tolist() == ["completa", "parcial"]
 
 
-def test_forecast_page_with_api(lake_root, api_online):
+def test_descriptive_pages_never_call_the_api(lake_root, api_online):
+    calls = api_online()
+    for page in DESCRIPTIVE:
+        run(page)
+    assert calls == []
+
+
+def test_forecast_page_with_api(lake_root, api_online, monkeypatch):
+    api_online(FULL_CARD)
+    monkeypatch.setattr(settings, "current_year", lambda: 2026)
     app = run("views/previsao.py")
-    assert app.title[0].value == "Previsão 2024"
-    assert metric(app, "Candidatos") == "4"
-    assert metric(app, "Data de referência") == "20/03/2024"
-    assert any("simulação" in item.value for item in app.info)
+    assert app.title[0].value == "Previsão do campeão 2024"
+    assert "Fora do treino" in badges(app)  # treinado até 2023
+    assert app.select_slider(key="ref").value == "R03 · GP Três"
+    assert metric(app, "Favorito").value == "A. Alpha"
+    assert metric(app, "Favorito").delta == "46,2% de chance"
+    assert metric(app, "Maior variação").value == "+15,4 pp"
+    odds = app.dataframe[0].value
+    assert odds["Piloto"].tolist()[0] == "Ana Alpha"
+    assert odds["Δ"].tolist()[0] == "+15,4 pp"
+    assert app.selectbox(key="explicar").value == "Ana Alpha"
+    assert any("30 features" in caption.value for caption in app.caption)
 
 
-def test_forecast_page_without_api(lake_root, monkeypatch):
-    monkeypatch.setattr(
-        model_api.requests,
-        "get",
-        lambda *a, **k: reply({"detail": "Model not found"}, 500),
-    )
+def test_forecast_reference_date_from_url(lake_root, api_online):
+    api_online({"status": "experimental", "trained_through": 2024})
+    app = run("views/previsao.py", ref="R02 · GP Dois · sprint")
+    assert "Simulação dentro do treino" in badges(app)
+    assert metric(app, "Favorito").value == "B. Beta"
+    assert metric(app, "Líder em pontos na data").value == "A. Alpha"
+    insight = next(m.value for m in app.markdown if "Leitura rápida" in m.value)
+    assert "Ana Alpha lidera em pontos (32)" in insight
+
+
+def test_forecast_explanation_detail_toggle(lake_root, api_online):
+    api_online()
     app = run("views/previsao.py")
-    assert "Previsão indisponível" in app.warning[0].value
-    assert "Model not found" in app.warning[0].value
+    app.toggle(key="shap_detalhe").set_value(True).run()
+    assert not app.exception
+    assert any("15 features de maior efeito absoluto." in c.value for c in app.caption)
+    assert any("mediana dos pilotos na data" in c.value for c in app.caption)
+
+
+def test_forecast_page_without_api(lake_root, api_offline):
+    app = run("views/previsao.py")
+    assert app.warning[0].value.startswith("A API de previsão não respondeu em")
+
+
+def test_model_page_with_full_card(lake_root, api_online):
+    api_online(FULL_CARD)
+    app = run("views/modelo.py", ano="2023")
+    assert "Validado" in badges(app) and "Treinado até 2023" in badges(app)
+    assert metric(app, "Acerto médio do modelo").value == "75%"
+    assert metric(app, "Acerto médio do modelo").delta == "+10 pp sobre o baseline"
+    assert app.dataframe[0].value["Temporada"].tolist() == [2022, 2023]
+
+
+def test_model_page_with_empty_card(lake_root, api_online):
+    api_online()
+    app = run("views/modelo.py")
+    assert app.info[0].value.startswith("O model card publicado não traz backtests")
+    assert "Experimental" in badges(app)
+
+
+def test_model_page_without_api(lake_root, api_offline):
+    app = run("views/modelo.py")
+    assert "não respondeu" in app.warning[0].value
 
 
 def test_data_page(lake_root):
     app = run("views/dados.py")
     assert app.title[0].value == "Dados do lake"
-    assert metric(app, "Tabelas Delta") == "5"
-    assert metric(app, "Arquivos Raw") == "1"
+    assert metric(app, "Sessões Raw").value == "1"
+    assert metric(app, "Última etapa nos marts").value == "20/03/2024"
+    assert metric(app, "Silver desatualizado").value == "0"
+    checks = app.dataframe[0].value
+    assert checks["status"].eq("✓ ok").all()
+    assert "Leitura direta (legacy)" in badges(app)
 
 
-def test_missing_lake_stops_with_message(tmp_path, monkeypatch):
+def test_published_release_is_used(published_root):
+    app = run()
+    assert app.title[0].value == "Temporada 2024"
+    data = run("views/dados.py")
+    assert "Release r1" in badges(data) and "Qualidade: passed" in badges(data)
+    assert metric(data, "Sessões Raw").value == "2"
+
+
+def test_missing_lake_keeps_data_and_model_pages(tmp_path, monkeypatch, api_offline):
     monkeypatch.setenv("LAKE_ROOT", str(tmp_path / "vazio"))
-    app = AppTest.from_file(MAIN, default_timeout=60).run()
-    assert "Tabela Delta indisponível" in app.sidebar.error[0].value
-
-
-def test_main_tabs_preserve_season_and_render_only_selected_view(
-    lake_root, monkeypatch
-):
-    def unexpected_api_call(*args, **kwargs):
-        pytest.fail("Descriptive tabs must not call the prediction API")
-
-    monkeypatch.setattr(model_api.requests, "get", unexpected_api_call)
-    for label, title in [("Pilotos", "Bruno Beta"), ("Dados", "Dados do lake")]:
-        app = run(ano="2023")
-        assert [tab.label for tab in app.tabs] == [
-            ":material/leaderboard: Temporada",
-            ":material/person: Pilotos",
-            ":material/insights: Previsões",
-            ":material/database: Dados",
-        ]
-        app.session_state["main_navigation"] = ui.TAB_LABELS[label]
-        app.run()
-        assert not app.exception
-        assert app.session_state["ano"] == 2023
-        assert app.title[0].value == title
-        assert "Disputa pelo título" not in [heading.value for heading in app.subheader]
-        assert app.query_params["ano"] == ["2023"]
-
-
-def test_data_tab_accessible_without_standings(tmp_path, monkeypatch):
-    monkeypatch.setenv("LAKE_ROOT", str(tmp_path / "missing"))
-    app = AppTest.from_file(MAIN, default_timeout=60).run()
-    app.session_state["main_navigation"] = ui.TAB_LABELS["Dados"]
-    app.run()
-    assert not app.exception
-    assert app.title[0].value == "Dados do lake"
-    assert app.warning
-
-
-@pytest.mark.parametrize("candidate_count", [2, 4])
-def test_forecast_evolution_shows_latest_top_three_with_full_history(
-    lake_root, api_online, monkeypatch, candidate_count
-):
-    captured = {}
-    original_candidates = metrics.candidates
-
-    def candidates(*args):
-        frame = original_candidates(*args)
-        allowed = sorted(frame["DriverId"].unique())[:candidate_count]
-        return frame[frame["DriverId"].isin(allowed)]
-
-    monkeypatch.setattr(metrics, "candidates", candidates)
-    original_odds, original_evolution = charts.odds, charts.odds_evolution
-
-    def odds(frame):
-        captured["latest"] = frame.copy()
-        return original_odds(frame)
-
-    def evolution(frame):
-        captured["history"] = frame.copy()
-        return original_evolution(frame)
-
-    monkeypatch.setattr(charts, "odds", odds)
-    monkeypatch.setattr(charts, "odds_evolution", evolution)
-    app = run("views/previsao.py")
-    latest, history = captured["latest"], captured["history"]
-    assert len(latest) == candidate_count
-    expected = (
-        latest.sort_values("probability", ascending=False).head(3)["driver_id"].tolist()
-    )
-    assert history["driver_id"].drop_duplicates().tolist() == expected
-    if candidate_count > 3:
-        assert latest.iloc[3]["driver_id"] not in set(history["driver_id"])
-    assert history["dt_ref"].nunique() > 1
-    assert metric(app, "Candidatos") == str(candidate_count)
-    assert any(
-        item.value == "Três favoritos na data mais recente" for item in app.caption
-    )
+    app = run()
+    assert app.warning[0].value.startswith("Tabela Delta indisponível")
+    assert "Lake indisponível" in badges(app)
+    data = run("views/dados.py")
+    assert data.title[0].value == "Dados do lake"
+    assert data.warning[0].value.startswith("Nenhuma tabela Delta encontrada")
+    model = run("views/modelo.py")
+    assert model.title[0].value == "Modelo de previsão"
