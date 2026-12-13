@@ -12,7 +12,7 @@ O Lake FastF1 foi construído como um projeto de engenharia de dados ponta a pon
 - **Lakehouse local:** camadas Raw, Bronze e Silver com tabelas de resultados, estatísticas, features de treino e marts analíticos.
 - **Modelo preditivo:** estimativa calibrada da probabilidade de cada piloto vencer o campeonato.
 - **Transparência:** backtests rolling-origin, baseline de pontos recentes, model card, explicações SHAP e intervalos de dispersão do ensemble.
-- **Produtos analíticos:** Streamlit Paddock com temporada, pilotos, previsão e dados do lake.
+- **Produtos analíticos:** Streamlit Paddock com visão geral da temporada, corridas, pilotos, previsão, modelo e dados do lake.
 - **Integrações:** Airflow para orquestração, MLflow para tracking/registry, FastAPI para serving, MySQL para espelho analítico e S3 para arquivamento opcional.
 
 ## Arquitetura e fluxo do projeto
@@ -90,18 +90,26 @@ Os grãos, chaves, domínios e expectativas de qualidade dos marts estão docume
 
 ## Produto analítico
 
-O Streamlit **Paddock** (tema escuro) apresenta os dados que o pipeline produz, em quatro
-abas. A temporada escolhida na barra lateral vale para todas as abas e fica na URL (`?ano=2024`).
+O Streamlit **Paddock** (tema escuro) apresenta os dados que o pipeline produz em seis páginas,
+com navegação no topo. A temporada escolhida no cabeçalho vale para todas as páginas e fica na
+URL (`?ano=2024`). GP, piloto e data da previsão também ficam (`?gp=`, `?piloto=`, `?vs=` e
+`?ref=`), então qualquer visão pode ser compartilhada por link.
 
 | Página | Pergunta respondida | Conteúdo |
 |---|---|---|
-| **Temporada** | Como está o campeonato? | KPIs, disputa pelo título (pontos ou posição por rodada), classificação de pilotos com forma recente, construtores e resultado de cada GP |
-| **Pilotos** | Como foi a temporada e a carreira de um piloto? | Corrida a corrida (grid → chegada), duelo com o companheiro, forma nas janelas do Silver e carreira no lake desde 1980 (`?piloto=`) |
-| **Previsão e modelo** | O que o modelo espera e por quê? | Chances de título com faixa p10–p90, evolução na temporada, explicação SHAP por piloto, importância global e model card |
-| **Dados do lake** | O que existe no lake e está íntegro? | Linhagem, catálogo Delta (versão, linhas, última escrita), regras de qualidade dos marts e cobertura por temporada |
+| **Visão geral** | Como está o campeonato? | KPIs, leitura rápida, disputa pelo título (atrás do líder, pontos ou posição por rodada), classificação com Δ de posição e forma, construtores |
+| **Corridas** | O que aconteceu em cada GP? | Mapa de resultados da temporada, pódio, margem da vitória, resultado com intervalos, grid → chegada e abandonos |
+| **Pilotos** | Como foi a temporada e a carreira de um piloto? | Corrida a corrida, confronto com o companheiro ou com qualquer piloto, forma nas últimas 5–50 rodadas e carreira no lake desde 1980 |
+| **Previsão** | O que o modelo espera e por quê? | Chances de título com faixa p10–p90 em qualquer data da temporada, pontos × chance, evolução, quem subiu e caiu e explicação SHAP |
+| **Modelo** | O modelo é confiável? | Backtests contra o baseline, calibração, importância por família e janela e limitações (model card) |
+| **Dados** | O que existe no lake e está íntegro? | Frescor, regras de qualidade do contrato, cobertura por temporada, catálogo Delta e linhagem |
 
-As leituras Delta usam projeção de colunas e filtros, com cache pela versão da tabela. Só a
-página de previsão chama a API; se ela estiver fora, as demais continuam funcionando.
+As leituras Delta usam projeção de colunas e filtros, com cache pela versão da tabela. Com
+`LAKE_READ_MODE=published`, todas as tabelas vêm das versões fixadas pelo release publicado.
+Só Previsão e Modelo chamam a API, e as respostas são validadas contra o contrato antes de
+entrar em cache. Se a API estiver fora, as demais páginas continuam funcionando. Temporadas
+com cobertura parcial no lake aparecem marcadas. A previsão de temporadas que o modelo viu no
+treino é rotulada como simulação. Detalhes em [app/streamlit/README.md](app/streamlit/README.md).
 
 ### Regras analíticas importantes
 
@@ -196,7 +204,7 @@ O DAG do Airflow executa o caminho de ingestão, Bronze, Silver e MySQL. O coman
 | MySQL | `MYSQL_HOST`, `MYSQL_PORT`, `MYSQL_ID_TABLE`, `MYSQL_USER`, `MYSQL_PASSWORD` |
 | S3 opcional | `AWS_KEY`, `AWS_SECRET_KEY`, `REGION_NAME` |
 
-Consulte o [.env.example](.env.example) para os valores esperados. No Compose, o Streamlit lê o lake em `LAKE_ROOT=/data` (a pasta `data/` montada somente leitura).
+Consulte o [.env.example](.env.example) para os valores esperados. No Compose, o Streamlit lê o lake em `LAKE_ROOT=/data` (a pasta `data/` montada somente leitura). `LAKE_READ_MODE=published` faz o Streamlit ler o release publicado em vez das tabelas mais recentes.
 
 ## API de previsões
 
@@ -260,7 +268,7 @@ O benchmark compara leituras completas e filtradas por temporada, informando lin
 lake-fastf1/
 ├── app/
 │   ├── api/                  # previsão, explicações e model card
-│   └── streamlit/            # Paddock: views/ + lake, métricas, gráficos e cliente da API
+│   └── streamlit/            # Paddock: main.py, views/ (6 páginas) e paddock/ (lake, API, análises, gráficos)
 ├── dags/                     # DAG de ingestão e transformação
 ├── docs/                     # contratos e documentação complementar
 ├── scripts/                  # benchmarks e ferramentas de desenvolvimento

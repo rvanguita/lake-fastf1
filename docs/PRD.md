@@ -34,9 +34,9 @@ A próxima evolução prioriza confiabilidade: validar antes de publicar, tornar
 
 | Interface | Páginas e capacidades |
 |---|---|
-| Paddock / Streamlit | **Temporada:** classificação, construtores e GPs; **Pilotos:** temporada, companheiros, carreira e janelas do Silver; **Previsão e modelo:** probabilidades, evolução, SHAP e model card; **Dados do lake:** catálogo, linhagem, cobertura e verificações |
+| Paddock / Streamlit | **Visão geral:** KPIs, disputa pelo título, classificação e construtores; **Corridas:** mapa de resultados, pódio, intervalos e abandonos por GP; **Pilotos:** temporada, confronto com companheiro ou qualquer piloto, forma recente e carreira; **Previsão:** chances em qualquer data, pontos × chance, evolução e SHAP; **Modelo:** backtests, calibração e importância (model card); **Dados:** frescor, qualidade, cobertura, catálogo e linhagem |
 
-O Streamlit consome marts Silver, Bronze e ABT. A temporada e o piloto são compartilháveis por URL.
+O Streamlit consome marts Silver, Bronze e ABT, opcionalmente fixados por um release publicado (`LAKE_READ_MODE=published`). Temporada, GP, piloto, comparação e data da previsão são compartilháveis por URL.
 
 ## 3. Escopo e limites
 
@@ -55,7 +55,7 @@ Os critérios abaixo descrevem comportamentos a verificar; a cobertura existente
 | RF-001 | Ingerir resultados Race e Sprint por ano, rodada e sessão | Implementado | Gerar Parquet por sessão; ignorar arquivo existente sem recarga e sessão sem resultados; preservar metadados do evento |
 | RF-002 | Consolidar Raw em Bronze e produzir estatísticas e ABT no Silver | Implementado | Produzir janelas de 5, 10, 20, 40 e 50 rodadas e consolidá-las por piloto/data; permitir recomposição completa com a mesma entrada |
 | RF-003 | Disponibilizar marts de corrida e classificação | Implementado | Manter o grão piloto/temporada/rodada, somar Race e Sprint na classificação e carregar pontos em rodadas sem participação |
-| RF-004 | Oferecer as quatro jornadas do Paddock | Implementado | Navegar por temporada, piloto, previsão e dados; exibir estado compreensível quando o lake ou a previsão estiver indisponível |
+| RF-004 | Oferecer as jornadas do Paddock | Implementado | Navegar por temporada, corridas, piloto, previsão, modelo e dados; exibir estado compreensível quando o lake ou a previsão estiver indisponível |
 | RF-005 | Interface alternativa Dash | Retirado em 09/11/2026 | Requisito encerrado; o Streamlit é a interface analítica mantida |
 | RF-006 | Treinar e registrar um modelo com avaliação temporal | Implementado | Excluir o ano corrente do treino; avaliar temporadas com dados anteriores; registrar artefato e model card no MLflow |
 | RF-007 | Servir previsões e preservar o contrato legado | Implementado | Retornar probabilidades normalizadas por grupo em `/v1/predict`; respeitar `include_intervals`; manter `/predict` por classe |
@@ -84,7 +84,7 @@ Os critérios abaixo descrevem comportamentos a verificar; a cobertura existente
 3. **Posições e abandonos:** grid zero representa pit lane e não entra na média de grid válido. Os marts distinguem FINISHED, DNF, DNS, DNQ, DSQ e NC. Uma posição classificada não implica necessariamente conclusão da corrida.
 4. **Eras e cobertura:** comparações de pontos exigem contexto de regulamento. O indicador de temporada parcial usa uma heurística de quantidade de corridas, não certificação contra calendário oficial.
 5. **Candidatos e snapshots:** features consideram resultados até `dt_ref`. A ABT restringe candidatos aos participantes já observados na temporada; os clientes aplicam filtros adicionais. Não existe reconciliação independente com uma lista oficial de inscritos.
-6. **Probabilidades:** a API normaliza os scores entre candidatos enviados do mesmo grupo. O contrato declara soma 1 com tolerância `1e-9`; conjunto incompleto pode alterar a interpretação. O cliente Streamlit verifica IDs retornados e domínio das probabilidades.
+6. **Probabilidades:** a API normaliza os scores entre candidatos enviados do mesmo grupo. O contrato declara soma 1 com tolerância `1e-9`; conjunto incompleto pode alterar a interpretação. O cliente Streamlit verifica, antes de guardar em cache, IDs retornados, domínio das probabilidades e intervalos e a soma por grupo (`lake_contracts.validate_predictions`).
 7. **Transparência do modelo:** previsões de temporadas passadas usam o modelo publicado atualmente e são simulações. Faixas p10–p90 são dispersão entre membros do ensemble. SHAP explica o estimador de árvores, sem decompor integralmente a calibração e a normalização final.
 8. **Backtests:** métricas e curva de calibração no model card derivam dos scores do estimador base nos folds. Não representam uma avaliação independente de todo o pipeline calibrado final. O status `validated` é uma comparação interna com baseline, não certificação de prontidão operacional.
 

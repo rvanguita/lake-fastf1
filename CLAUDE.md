@@ -35,7 +35,7 @@ uv run python -m src.train_driver_champion  # train model, log to MLflow
 uv run pytest                              # root: src/ (tests/)
 uv run pytest --cov=src --cov-report=term-missing
 (cd app/api && uv run pytest)              # FastAPI routes (app/api/tests/)
-(cd app/streamlit && uv run --locked pytest)  # metrics, lake, API client and AppTest pages
+(cd app/streamlit && uv run --locked pytest)  # paddock/ modules, lake, API client and AppTest pages
 ```
 
 The test suites are deliberately infra-free: FastF1 (network), Spark/Delta (JVM), MLflow, MySQL
@@ -47,16 +47,19 @@ and S3 are all mocked or replaced with `tmp_path`, so `pytest` runs in seconds. 
   contract of every file in `src/queries/`.
 - **`app/api/tests/`** — the FastAPI routes, model mocked via `main.model_find`.
 - **`app/streamlit/tests/`** — a coherent mini-lake written as real Delta tables in `tmp_path`
-  (`LAKE_ROOT` points at it): pure `metrics`, `lake` (projection, version TTL, catalog),
-  `model_api` (failures not cached, contract checks) and every page through
-  `streamlit.testing.v1.AppTest` with the API mocked.
+  (`LAKE_ROOT` points at it), plus a published release (manifest, `published.json`,
+  `current.json`) for `LAKE_READ_MODE=published`: the pure `paddock` modules (`season`,
+  `drivers`, `forecast`, `features`, `quality`, `fmt`, `theme`, `charts`), `lake` (version TTL,
+  release pinning, contract errors), `api` (failures and off-contract responses not cached) and
+  every page through `streamlit.testing.v1.AppTest` with the API mocked online and offline.
 
 **Not** covered: the actual SQL transformations / Silver Spark execution (only the query files'
 `.format()` safety is smoke-checked, not what they compute), the DAG, and the training script.
 `app/api` and `app/streamlit` set `[tool.uv] package = false` (not built as wheels); their
 `[dependency-groups].dev` adds `pytest` (and `httpx`, for the API's `TestClient`). `app/api` is
-a single `main.py`; `app/streamlit` is `main.py` (navigation + season picker) + `views/*.py`
-(pages) + `lake.py`, `model_api.py`, `metrics.py`, `charts.py`, `ui.py`, `fmt.py`.
+a single `main.py`; `app/streamlit` is `main.py` (top navigation + header with the season
+picker) + `views/*.py` (six pages) + the `paddock/` package (`settings`, `lake`, `data`, `api`,
+`season`, `drivers`, `forecast`, `features`, `quality`, `theme`, `charts`, `components`, `fmt`).
 
 CI: `.github/workflows/tests.yml` runs on every `push` and `pull_request` — a quality job
 (`uvx ruff@0.16.2 check .` and `format --check .`) plus a `pytest` matrix (one job per uv project,
@@ -113,7 +116,7 @@ All Silver SQL files are read as raw strings and `.format()`-ed (not parameteriz
 
 - **`app/api/main.py`** (FastAPI): serves `MLFLOW_MODEL_REGISTERED`. `model_find` caches the loaded model for `MODEL_CACHE_TTL` seconds and logs the real load error (routes still answer 500 "Model not found"). `_load_local_model` opens skops models with the `MLmodel` trusted types plus `MODEL_SKOPS_TRUSTED_TYPES` (default `sklearn.tree._tree.Tree`), so models saved under an older skops keep loading. The image installs `uv.lock` (`uv sync --frozen`); unpinned installs once pulled a newer skops that rejected the registered model. `POST /v1/predict` normalizes candidates per snapshot and accepts `include_intervals` (default `true`); disabling it skips member-level ensemble scoring. The legacy `/predict` contract remains unchanged.
 
-- **`app/streamlit/`** ("Paddock", dark theme) — Four stateful main tabs with a hidden `st.navigation` router and four views in `views/`: Temporada, Pilotos, Previsão e modelo, Dados do lake. Reads the Silver marts (`mart_standings`, `mart_driver_round`), `champions`, `tb_abt` and Bronze via `lake.read` (projection + predicates, cached by Delta version, 60 s version TTL). Season (`?ano=`) and driver (`?piloto=<name>`) are widgets synchronized with query parameters. Only the Previsão page calls the API (`model_api`, which caches successes only). Do not use `driver_statistic_life` for careers: it is a legacy capped window outside the DAG; careers come from the marts.
+- **`app/streamlit/`** ("Paddock", dark theme) — six pages under a native top `st.navigation`: Visão geral (`/`), Corridas, Pilotos, Previsão, Modelo, Dados (`views/`). The library lives in `paddock/`: `lake.py` and `api.py` own every `st.cache_data` (`data.py` holds the per-use-case loaders and their column lists); `season`, `drivers`, `forecast`, `features` and `quality` are pure pandas (no Streamlit import). Reads the Silver marts (`mart_standings`, `mart_driver_round`), `champions`, `tb_abt` and Bronze via `paddock.lake.read` (projection + predicates, cached by Delta version, 60 s version TTL); with `LAKE_READ_MODE=published` every table comes from the release pinned by `lake_contracts` (`ContractError` becomes `LakeUnavailable`). Season (`?ano=`, in the header, kept across pages), GP (`?gp=`), driver (`?piloto=`/`?vs=`, display name) and forecast date (`?ref=`) are widgets bound with `bind="query-params"`, so their labels must stay unique and stable. Only Previsão and Modelo call the API (`paddock.api`, which validates predictions with `lake_contracts.validate_predictions` inside the cached function, so failures and off-contract responses are never cached). Do not use `driver_statistic_life` for careers: it is a legacy capped window outside the DAG; careers come from the marts.
 
 ### Spark/Delta conventions
 
