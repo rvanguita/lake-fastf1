@@ -6,7 +6,7 @@ Base de análise: código no commit `1d7307b`. Este documento acompanha o [PRD](
 
 ## 1. Contexto e responsabilidades
 
-O sistema organiza resultados FastF1 em um lakehouse local, produz features e marts, registra um classificador no MLflow e oferece análises por dois dashboards. Quatro projetos Python independentes usam `uv`: raiz, API, Streamlit e Dash.
+O sistema organiza resultados FastF1 em um lakehouse local, produz features e marts, registra um classificador no MLflow e oferece análises pelo Streamlit. Três projetos Python independentes usam `uv`: raiz, API e Streamlit.
 
 | Componente | Responsabilidade e fonte |
 |---|---|
@@ -16,7 +16,6 @@ O sistema organiza resultados FastF1 em um lakehouse local, produz features e ma
 | Treino | [train_driver_champion.py](../src/train_driver_champion.py): preparação, backtests, calibração e registro |
 | Serving | [API](../app/api/main.py): carregamento de modelo, previsão e explicação |
 | Paddock | [Streamlit](../app/streamlit/): marts, análises por piloto, previsão e catálogo |
-| Race Control | [Dash](../app/dash/): análises próprias do Bronze, previsão e comparação de eras |
 | Integrações | [sender_local.py](../src/sender_local.py) para MySQL; [sender.py](../src/sender.py) para S3 |
 
 Não existe um backend único para todas as análises: os dashboards leem Delta diretamente, sem Spark, via `deltalake`/Arrow/pandas. A API é necessária para previsões e metadados do modelo.
@@ -45,13 +44,10 @@ flowchart LR
     M --> A[FastAPI]
     BD --> ST[Streamlit / Paddock]
     SD --> ST
-    BD --> DA[Dash / Race Control]
-    SD --> DA
     A --> ST
-    A --> DA
 ```
 
-O [Compose](../docker-compose.yml) inicia Airflow, API, Streamlit e Dash. MLflow, MySQL e S3 são dependências externas. O envio S3 não integra o DAG, e o treino é iniciado separadamente.
+O [Compose](../docker-compose.yml) inicia Airflow, API e Streamlit. MLflow, MySQL e S3 são dependências externas. O envio S3 não integra o DAG, e o treino é iniciado separadamente.
 
 O DAG `data-pipeline` usa Airflow SDK com tarefas, grupos e `Asset`s. Executa às segundas-feiras, `00:00 UTC`, com `catchup=False` e `max_active_runs=1`. A sequência é `raw >> bronze >> silver >> sender_mysql`. A ausência de novos arquivos não interrompe as etapas seguintes: o short-circuit está comentado.
 
@@ -88,9 +84,9 @@ As janelas são de **rodadas distintas**, ordenadas por ano e rodada, e podem at
 
 O rótulo `flChampion` vale 1 para o líder anual reconstruído e 0 nos demais joins. O ano corrente não tem linha em `champions` e, portanto, recebe 0 na ABT; essas linhas são removidas antes do treino. O rótulo não equivale a uma tabela oficial de campeões históricos.
 
-O mart de classificação cruza pilotos da temporada com todas as rodadas, inclusive anteriores à estreia; ausência recebe zero ponto. Usa metadados mais recentes da temporada e preserva empates por `RANK`. Não deve servir sozinho como prova da data real de estreia. A ABT e os filtros do Dash têm informação temporal própria; o Paddock deriva um filtro adicional de estreia do mart, cuja grade completa limita essa verificação.
+O mart de classificação cruza pilotos da temporada com todas as rodadas, inclusive anteriores à estreia; ausência recebe zero ponto. Usa metadados mais recentes da temporada e preserva empates por `RANK`. Não deve servir sozinho como prova da data real de estreia. A ABT tem informação temporal própria; o Paddock deriva um filtro adicional de estreia do mart, cuja grade completa limita essa verificação.
 
-`mart_driver_round` deriva `result_status` de `ClassifiedPosition`: posição numérica é FINISHED; `R` é DNF; `D/E`, DSQ; `W`, DNS; `F`, DNQ; `N`, NC. O Dash também interpreta `Status` e identifica abandonos mesmo com posição classificada. Essa diferença deve ser preservada na documentação e reconciliada antes de exigir equivalência das métricas.
+`mart_driver_round` deriva `result_status` de `ClassifiedPosition`: posição numérica é FINISHED; `R` é DNF; `D/E`, DSQ; `W`, DNS; `F`, DNQ; `N`, NC. O status textual da fonte pode indicar abandono mesmo com posição classificada.
 
 `validate_analytical_marts` verifica chaves nulas/duplicadas e pontos ou acumulado negativos **depois de escrever ambos os marts**. Uma falha bloqueia o avanço do DAG para MySQL, mas não desfaz tabelas já publicadas. O Paddock acrescenta verificações de domínio de status, DNS/partida e duplicidades em ABT/`champions`. Nem todos os domínios declarados no contrato são bloqueados no pipeline.
 
@@ -128,7 +124,7 @@ Implementação em [app/api/main.py](../app/api/main.py). A aplicação declara 
 
 ### 5.1 Previsões
 
-`values` é uma lista de dicionários. Cada linha precisa de `id` e todas as features de `/model_info`. Recomenda-se enviar `prediction_group` explicitamente; sem ele, a API usa o prefixo de `id` anterior ao último `_`. Os dashboards enviam grupo por data e IDs no formato `data:piloto`.
+`values` é uma lista de dicionários. Cada linha precisa de `id` e todas as features de `/model_info`. Recomenda-se enviar `prediction_group` explicitamente; sem ele, a API usa o prefixo de `id` anterior ao último `_`. O Streamlit enviam grupo por data e IDs no formato `data:piloto`.
 
 Exemplo ilustrativo para **um modelo hipotético com features `f1` e `f2`**; não é um payload pronto para o modelo registrado:
 
@@ -202,20 +198,19 @@ sequenceDiagram
     D-->>U: Analise ou estado de indisponibilidade
 ```
 
-O diagrama resume as dependências; a ordem das leituras varia por página. Só as páginas de previsão consultam a API. Os dois dashboards consultam versões Delta em janelas de 60 segundos e incluem versão, projeção e filtros nas chaves de cache; não há invalidação coordenada entre tabelas/processos.
+O diagrama resume as dependências; a ordem das leituras varia por página. Só as páginas de previsão consultam a API. O Streamlit consultam versões Delta em janelas de 60 segundos e incluem versão, projeção e filtros nas chaves de cache; não há invalidação coordenada entre tabelas/processos.
 
-| Aspecto | Paddock / Streamlit | Race Control / Dash |
-|---|---|---|
-| Organização | `views/`, `metrics`, `charts`, `lake`, `model_api`, `ui` e `fmt` | Dash Pages, `analytics`, `figures`, `repository`, `components` e `formatting` |
-| Estado | `?ano=` e `?piloto=` vinculados aos widgets | `?ano=`, `?de=` e `?ate=`; callbacks alteram URL/seleções |
-| Fonte descritiva | Marts Silver, Bronze e catálogo | Bronze normalizado por análises pandas independentes |
-| Previsão | ABT; último snapshot com intervalos, histórico sem intervalos; explicação individual | ABT da data escolhida; sem intervalos; compara previsão com pontos |
-| Cache HTTP | GET: 300 s; POST: 600 s, até 16 entradas | Metadados e previsões: janelas de 300 s por processo |
-| Falha da API | Página de previsão informa motivo; outras páginas continuam acessíveis | Previsão informa motivo e preserva a classificação na data |
+|  Aspecto  |  Paddock / Streamlit  |
+| --- | --- |
+|  Organização  |  `views/`, `metrics`, `charts`, `lake`, `model_api`, `ui` e `fmt`  |
+|  Estado  |  `?ano=` e `?piloto=` vinculados aos widgets  |
+|  Fonte descritiva  |  Marts Silver, Bronze e catálogo  |
+|  Previsão  |  ABT; último snapshot com intervalos, histórico sem intervalos; explicação individual  |
+|  Cache HTTP  |  GET: 300 s; POST: 600 s, até 16 entradas  |
+|  Falha da API  |  Página de previsão informa motivo; outras páginas continuam acessíveis  |
 
-O Dash rejeita ABT duplicada/incompleta para participantes observados até o snapshot, respostas parciais, probabilidades inválidas e soma incompatível. O cliente Streamlit valida features, conjunto de IDs e domínio, mas não verifica explicitamente a soma por grupo; sua verificação semântica ocorre depois do cache HTTP. Falhas de transporte levantadas durante as chamadas não são cacheadas, mas um objeto HTTP 200 inválido semanticamente pode permanecer no cache Streamlit até expiração.
+O cliente Streamlit valida features, conjunto de IDs e domínio, mas não verifica explicitamente a soma por grupo; sua verificação semântica ocorre depois do cache HTTP. Falhas de transporte levantadas durante as chamadas não são cacheadas, mas um objeto HTTP 200 inválido semanticamente pode permanecer no cache Streamlit até expiração.
 
-O Dash remove linhas inválidas/duplicadas na preparação e contabiliza essas ocorrências. Isso é tratamento no consumo, não uma correção persistida do Bronze. Cores e estilos de linha distinguem equipes/companheiros; testes cobrem contratos dos gráficos, sem constituir uma auditoria completa de acessibilidade.
 
 ## 7. Configuração e execução
 
@@ -226,11 +221,10 @@ São necessários Python 3.13+ e `uv` para desenvolvimento; Java 17 para os est�
 | Lake do pipeline | `PATH_RAW`, `PATH_BRONZE`, `PATH_SILVER`, `PATH_QUERIES` |
 | MLflow/API | `MLFLOW_URI`, `MLFLOW_MODEL_REGISTERED`, `MLFLOW_EXPERIMENT_NAME`, `API_PORT`, `MODEL_CACHE_TTL`; lista adicional opcional `MODEL_SKOPS_TRUSTED_TYPES` |
 | Streamlit | `LAKE_ROOT` e `API_URL`; `STREAMLIT_PORT` controla a porta publicada no Compose |
-| Dash | `TABLE_PATH_BRONZE` aponta para `results`; `TABLE_PATH_SILVER`, apesar do nome, aponta para `tb_abt`; `API_URL`, `DASH_PORT` e bind local `DASH_HOST` |
 | MySQL | `MYSQL_HOST`, `MYSQL_PORT`, `MYSQL_USER`, `MYSQL_PASSWORD`, `MYSQL_ID_TABLE` |
 | S3/Airflow | `AWS_KEY`, `AWS_SECRET_KEY`, `REGION_NAME`; `AIRFLOW_PORT` e `AIRFLOW_UID` |
 
-Para executar localmente, criar e preencher `.env` e exportar suas variáveis antes dos módulos que as leem no import. Os módulos do pipeline não carregam `.env` automaticamente; o repositório do Dash o carrega sem substituir variáveis exportadas.
+Para executar localmente, criar e preencher `.env` e exportar suas variáveis antes dos módulos que as leem no import. Os módulos do pipeline não carregam `.env` automaticamente.
 
 ```bash
 cp .env.example .env
@@ -250,14 +244,13 @@ Os comandos acima alteram o lake e registram modelo; são instruções de opera�
 ```bash
 (cd app/api && uv run --locked python main.py)
 (cd app/streamlit && uv run --locked streamlit run main.py)
-uv run --locked --project app/dash python app/dash/main.py
 ```
 
-Alternativamente, `docker compose up --build -d` inicia os quatro serviços. Portas padrão: Airflow 8080, API 5002, Streamlit 8501 e Dash 8050. A API está mapeada como `5002:5002` no Compose; mudar somente `API_PORT` exige também revisar esse mapeamento e os consumidores.
+Alternativamente, `docker compose up --build -d` inicia os três serviços. Portas padrão: Airflow 8080, API 5002, Streamlit 8501. A API está mapeada como `5002:5002` no Compose; mudar somente `API_PORT` exige também revisar esse mapeamento e os consumidores.
 
-O Streamlit monta todo `data/` em leitura; o Dash monta Bronze/results e Silver/tb_abt em leitura. `API_URL` nos containers aponta para `http://api-driver-champion:5002`. `MLFLOW_URI=localhost` dentro da API aponta para o próprio container, não para o host.
+O Streamlit monta todo `data/` em leitura. `API_URL` nos containers aponta para `http://api-driver-champion:5002`. `MLFLOW_URI=localhost` dentro da API aponta para o próprio container, não para o host.
 
-As três imagens de aplicação usam `uv sync --frozen --no-dev`; a imagem Airflow usa pip/`requirements.txt`, que precisa acompanhar dependências dos DAGs. O Dash usa Gunicorn com dois workers, cada qual com seu cache. O Compose atual não configura autenticação ou TLS para a API nem provisiona as integrações externas.
+As duas imagens de aplicação usam `uv sync --frozen --no-dev`; a imagem Airflow usa pip/`requirements.txt`, que precisa acompanhar dependências dos DAGs. O Compose atual não configura autenticação ou TLS para a API nem provisiona as integrações externas.
 
 ## 8. Falhas, observabilidade e recuperação atuais
 
@@ -272,12 +265,12 @@ As três imagens de aplicação usam `uv sync --frozen --no-dev`; a imagem Airfl
 
 Airflow fornece estado/logs por tarefa e linhagem declarada; Delta oferece histórico por tabela; MLflow guarda artefatos e métricas. Não há monitoramento integrado de atualização, política própria de alertas ou relatório durável de qualidade por execução.
 
-`/health_check`, `/healthz` do Dash e `/_stcore/health` do Streamlit verificam o processo. Não atestam compatibilidade do modelo, presença dos dados ou sucesso da última ingestão. Caches e ausência de publicação conjunta podem apresentar versões de idades diferentes.
+`/health_check`, `/_stcore/health` do Streamlit verificam o processo. Não atestam compatibilidade do modelo, presença dos dados ou sucesso da última ingestão. Caches e ausência de publicação conjunta podem apresentar versões de idades diferentes.
 
 ## 9. Compatibilidade e limites técnicos
 
 - Manter `/predict` e `/v1/*` com seus contratos distintos. Mudanças incompatíveis devem introduzir nova versão; alterações de grão exigem novo mart, conforme o contrato analítico.
-- Features são selecionadas por nome e ordenadas conforme o modelo. Alterar a ABT exige verificar compatibilidade com o modelo registrado e os dois clientes.
+- Features são selecionadas por nome e ordenadas conforme o modelo. Alterar a ABT exige verificar compatibilidade com o modelo registrado e o cliente Streamlit.
 - Consultas de estatísticas usam interpolação Python `.format()`; chaves literais precisam ser escapadas como `{{` e `}}`.
 - Treino e espelho MySQL usam `toPandas()`, impondo limite de memória no driver. Não há processamento incremental ou publicação atômica entre múltiplas tabelas.
 - A soma de pontos históricos e os critérios de desempate implementados não substituem regras oficiais completas. Ausência de calendário reconciliado limita a detecção de sessões faltantes.
@@ -290,12 +283,11 @@ Airflow fornece estado/logs por tarefa e linhagem declarada; Delta oferece hist�
 | RF-001 | Extrator FastF1 | [test_extract_data](../tests/test_extract_data.py): seleção, arquivos existentes, nomes e transformação com fonte simulada |
 | RF-002, RF-003 | Spark/helpers, SQL e Silver | [test_spark_helpers](../tests/test_spark_helpers.py) e [test_silver_sql](../tests/test_silver_sql.py): escrita simulada, leitura/formatação SQL e reuso de cache; não executam a semântica SQL em Spark |
 | RF-004, RF-009 | Paddock, marts e verificações | [test_metrics](../app/streamlit/tests/test_metrics.py), [test_lake](../app/streamlit/tests/test_lake.py), [test_app](../app/streamlit/tests/test_app.py): fixtures Delta, qualidade e páginas com AppTest |
-| RF-005 | Race Control | [test_analytics](../app/dash/tests/test_analytics.py), [test_pages](../app/dash/tests/test_pages.py): resultados, eras, rotas, callbacks e estados de erro |
 | RF-006, RNF-001 | Preparação e artefato do modelo | [test_training](../tests/test_training.py): exclusão do ano corrente, normalização e reabertura skops; não cobre treino/backtest completo |
 | RF-007, RF-008, RNF-005 | API legada/versionada | [test_api](../app/api/tests/test_api.py): contratos, normalização, intervalos, cache e carregamento; explicação SHAP é simulada no teste de rota |
 | RF-010 | MySQL/S3 | [test_sender_local](../tests/test_sender_local.py): descoberta e engine; [test_sender_s3](../tests/test_sender_s3.py): upload/exclusão e preservação em erro; sem integração real |
-| RNF-002, RNF-003 | Repositórios e clientes | [test_repository](../app/dash/tests/test_repository.py), [test_model_api](../app/streamlit/tests/test_model_api.py) e testes de lake/páginas: falhas, filtros, versões e contratos |
-| RNF-004 | Projetos `uv` e CI | [workflow](../.github/workflows/tests.yml): quatro suítes pytest, Ruff lint e format check |
+| RNF-002, RNF-003 | Repositórios e clientes | [test_model_api](../app/streamlit/tests/test_model_api.py) e testes de lake/páginas: falhas, filtros, versões e contratos |
+| RNF-004 | Projetos `uv` e CI | [workflow](../.github/workflows/tests.yml): três suítes pytest, Ruff lint e format check |
 | RNF-006 | Configuração/volumes | [gitignore](../.gitignore), [Compose](../docker-compose.yml) e template `.env`; evidência estática, sem teste de controle de acesso |
 | RF-011 a RF-013 | Evoluções propostas | Sem implementação/testes dedicados; cenários de aceite definidos na seção seguinte |
 
@@ -305,7 +297,6 @@ Comandos de validação do código, a executar em seus ambientes independentes:
 uv run --locked pytest -q
 (cd app/api && uv run --locked pytest -q)
 (cd app/streamlit && uv run --locked pytest -q)
-(cd app/dash && uv run --locked pytest -q)
 uvx ruff@0.16.2 check .
 uvx ruff@0.16.2 format --check .
 uv run pytest --cov=src --cov-report=term-missing
@@ -323,7 +314,7 @@ Esta seção é design futuro, vinculado ao roadmap do PRD. Não descreve recurs
 
 **Direção:** gerar tabelas candidatas em caminhos por execução, validar todas antes da promoção e manter um manifesto com versões/caminhos coerentes. Para o lake local, propor troca atômica de um ponteiro de publicação no mesmo filesystem; consumidores devem resolver o conjunto publicado, em vez de buscar independentemente a versão mais recente de cada tabela. Isso exige adaptação dos leitores, treino e espelho; não é garantido apenas pela atomicidade de uma escrita Delta.
 
-Ampliar regras para schema, chaves, domínios, cobertura de candidatos e coerência temporal. Reconciliar diferenças entre marts e análises do Dash por definição de métrica, sem apagar categorias de resultado. Adoção deve começar em validação paralela à saída atual; preservar a publicação anterior permite reversão. O contrato legado só será desativado após migração dos consumidores.
+Ampliar regras para schema, chaves, domínios, cobertura de candidatos e coerência temporal. Verificar as definições das métricas sem apagar categorias de resultado. Adoção deve começar em validação paralela à saída atual; preservar a publicação anterior permite reversão. O contrato legado só será desativado após migração dos consumidores.
 
 **Aceite:** testar chave nula/duplicada, status inválido, pontos negativos, feature ausente, candidato faltante, ID de previsão duplicado e falha entre escritas. Nenhuma dessas falhas deve promover um conjunto inválido. Incluir testes Spark/SQL com temporada pequena, Sprint, ausência e troca de equipe; comparar resultados com expectativas de negócio.
 
@@ -348,6 +339,6 @@ Recomputar todos os dependentes afetados: classificação acumulada até o fim d
 - [PRD — objetivos, requisitos, indicadores e roadmap](PRD.md).
 - [Contrato de dados analíticos](analytics-data-contract.md).
 - [README](../README.md) e [guia de contribuição](../AGENTS.md).
-- [Documentação do Paddock](../app/streamlit/README.md) e [Race Control](../app/dash/README.md).
+- [Documentação do Paddock](../app/streamlit/README.md).
 
 Atualizar este SDD junto de mudanças em contratos, grãos, processamento, comportamento do modelo ou operação. Registrar evidência antes de marcar um requisito proposto como implementado. Os dois documentos não substituem resultados de testes ou medições do ambiente efetivamente utilizado.

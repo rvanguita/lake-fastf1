@@ -35,9 +35,8 @@ A próxima evolução prioriza confiabilidade: validar antes de publicar, tornar
 | Interface | Páginas e capacidades |
 |---|---|
 | Paddock / Streamlit | **Temporada:** classificação, construtores e GPs; **Pilotos:** temporada, companheiros, carreira e janelas do Silver; **Previsão e modelo:** probabilidades, evolução, SHAP e model card; **Dados do lake:** catálogo, linhagem, cobertura e verificações |
-| Race Control / Dash | **Temporada:** distância para o líder e composição de pontos; **Corridas:** margem de vitória e detalhe da etapa; **Previsão:** modelo versus pontos no snapshot; **Eras:** tendências e motivos de abandono |
 
-As interfaces são independentes e não têm paridade funcional obrigatória. O Streamlit consome principalmente marts Silver; o Dash calcula suas análises a partir do Bronze e consulta a ABT para previsões. A temporada é compartilhável por URL; filtros adicionais variam por interface.
+O Streamlit consome marts Silver, Bronze e ABT. A temporada e o piloto são compartilháveis por URL.
 
 ## 3. Escopo e limites
 
@@ -57,7 +56,7 @@ Os critérios abaixo descrevem comportamentos a verificar; a cobertura existente
 | RF-002 | Consolidar Raw em Bronze e produzir estatísticas e ABT no Silver | Implementado | Produzir janelas de 5, 10, 20, 40 e 50 rodadas e consolidá-las por piloto/data; permitir recomposição completa com a mesma entrada |
 | RF-003 | Disponibilizar marts de corrida e classificação | Implementado | Manter o grão piloto/temporada/rodada, somar Race e Sprint na classificação e carregar pontos em rodadas sem participação |
 | RF-004 | Oferecer as quatro jornadas do Paddock | Implementado | Navegar por temporada, piloto, previsão e dados; exibir estado compreensível quando o lake ou a previsão estiver indisponível |
-| RF-005 | Oferecer as quatro jornadas do Race Control | Implementado | Compartilhar temporada/recorte por URL, consultar etapas e eras e manter a classificação visível quando a previsão falhar |
+| RF-005 | Interface alternativa Dash | Retirado em 09/11/2026 | Requisito encerrado; o Streamlit é a interface analítica mantida |
 | RF-006 | Treinar e registrar um modelo com avaliação temporal | Implementado | Excluir o ano corrente do treino; avaliar temporadas com dados anteriores; registrar artefato e model card no MLflow |
 | RF-007 | Servir previsões e preservar o contrato legado | Implementado | Retornar probabilidades normalizadas por grupo em `/v1/predict`; respeitar `include_intervals`; manter `/predict` por classe |
 | RF-008 | Expor contexto e interpretação do modelo | Implementado | Disponibilizar features/importâncias, model card e contribuições SHAP; identificar simulações históricas e dispersão do ensemble |
@@ -72,9 +71,9 @@ Os critérios abaixo descrevem comportamentos a verificar; a cobertura existente
 | ID | Requisito e critério de aceite | Estado / evidência |
 |---|---|---|
 | RNF-001 | Respeitar tempo de referência: excluir o ano corrente dos rótulos de treino e usar apenas temporadas anteriores em cada fold | Implementado no treino; não certifica a correção de todos os rótulos históricos |
-| RNF-002 | Isolar indisponibilidade da API: análises descritivas devem continuar acessíveis quando o lake estiver disponível | Implementado nos dois dashboards; ver testes de páginas e clientes |
+| RNF-002 | Isolar indisponibilidade da API: análises descritivas devem continuar acessíveis quando o lake estiver disponível | Implementado no Streamlit; ver testes de páginas e clientes |
 | RNF-003 | Evitar leituras repetidas desnecessárias: projetar colunas, aplicar filtros e invalidar cache por versão Delta | Implementado; não há SLA de latência medido ou prometido |
-| RNF-004 | Reproduzir verificações de desenvolvimento com ambientes independentes e dependências registradas | Parcial: quatro projetos `uv` e CI; a imagem Airflow instala `requirements.txt` via pip |
+| RNF-004 | Reproduzir verificações de desenvolvimento com ambientes independentes e dependências registradas | Parcial: três projetos `uv` e CI; a imagem Airflow instala `requirements.txt` via pip |
 | RNF-005 | Preservar consumidores existentes: alterações incompatíveis exigem nova versão de API ou novo contrato de mart | Contratos legados/versionados existentes; regra de evolução registrada no contrato analítico |
 | RNF-006 | Manter credenciais fora do versionamento e permitir consumo dos dashboards sem escrita no lake | Implementado por `.env` ignorado e volumes de leitura no Compose; não equivale a controle de acesso da API |
 
@@ -82,10 +81,10 @@ Os critérios abaixo descrevem comportamentos a verificar; a cobertura existente
 
 1. **Pontos e classificações:** pontos somam Race e Sprint; vitórias e pódios descritivos usam a corrida principal. Empates em pontos compartilham rank no mart de classificação. Trocas de equipe não criam outro piloto; pontos de construtores são atribuídos conforme a sessão.
 2. **Resultado oficial versus reconstruído:** a classificação vem dos resultados disponíveis. `champions` escolhe o maior total anual, com desempate por vitórias, segundos e terceiros lugares. Não implementa integralmente descartes ou sanções históricas; seu uso como rótulo é uma limitação do modelo.
-3. **Posições e abandonos:** grid zero representa pit lane e não entra na média de grid válido. Os marts distinguem FINISHED, DNF, DNS, DNQ, DSQ e NC. O Dash também interpreta o texto de `Status`; um classificado pode ter abandonado. Não presumir equivalência de todas as métricas entre interfaces.
+3. **Posições e abandonos:** grid zero representa pit lane e não entra na média de grid válido. Os marts distinguem FINISHED, DNF, DNS, DNQ, DSQ e NC. Uma posição classificada não implica necessariamente conclusão da corrida.
 4. **Eras e cobertura:** comparações de pontos exigem contexto de regulamento. O indicador de temporada parcial usa uma heurística de quantidade de corridas, não certificação contra calendário oficial.
 5. **Candidatos e snapshots:** features consideram resultados até `dt_ref`. A ABT restringe candidatos aos participantes já observados na temporada; os clientes aplicam filtros adicionais. Não existe reconciliação independente com uma lista oficial de inscritos.
-6. **Probabilidades:** a API normaliza os scores entre candidatos enviados do mesmo grupo. O contrato declara soma 1 com tolerância `1e-9`; conjunto incompleto pode alterar a interpretação. O Dash verifica também participantes e soma; o cliente Streamlit verifica IDs retornados e domínio das probabilidades.
+6. **Probabilidades:** a API normaliza os scores entre candidatos enviados do mesmo grupo. O contrato declara soma 1 com tolerância `1e-9`; conjunto incompleto pode alterar a interpretação. O cliente Streamlit verifica IDs retornados e domínio das probabilidades.
 7. **Transparência do modelo:** previsões de temporadas passadas usam o modelo publicado atualmente e são simulações. Faixas p10–p90 são dispersão entre membros do ensemble. SHAP explica o estimador de árvores, sem decompor integralmente a calibração e a normalização final.
 8. **Backtests:** métricas e curva de calibração no model card derivam dos scores do estimador base nos folds. Não representam uma avaliação independente de todo o pipeline calibrado final. O status `validated` é uma comparação interna com baseline, não certificação de prontidão operacional.
 
@@ -124,7 +123,7 @@ As etapas são propostas, sem compromisso de calendário ou mudança automática
 
 - [SDD — arquitetura, interfaces, operação e testes](SDD.md).
 - [Contrato de dados analíticos](analytics-data-contract.md).
-- [Visão geral e execução](../README.md), [Paddock](../app/streamlit/README.md) e [Race Control](../app/dash/README.md).
+- [Visão geral e execução](../README.md), [Paddock](../app/streamlit/README.md).
 - [Guia de contribuição](../AGENTS.md).
 
 Este PRD não altera APIs, schemas ou comportamento da aplicação. Mudanças futuras devem atualizar os estados dos requisitos e as evidências correspondentes no SDD.
