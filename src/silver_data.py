@@ -2,7 +2,9 @@
 import os
 from datetime import UTC, datetime
 from functools import reduce
+from pathlib import Path
 
+from delta.tables import DeltaTable
 from pyspark.sql import DataFrame
 from pyspark.sql import functions as F
 
@@ -11,18 +13,41 @@ from src.spark_session import spark_save_table, spark_session
 CURRENT_YEAR = datetime.now(UTC).year
 
 JOIN_COLUMNS = ["dt_ref", "DriverId"]
-PATH_QUERIES = os.environ["PATH_QUERIES"]
-PATH_SILVER = os.environ["PATH_SILVER"]
-PATH_BRONZE = os.environ["PATH_BRONZE"]
+PATH_QUERIES = os.getenv("PATH_QUERIES", "src/queries")
+PATH_SILVER = os.getenv("PATH_SILVER", "data/silver")
+PATH_BRONZE = os.getenv("PATH_BRONZE", "data/bronze")
 
 
 class SilverData:
-    def __init__(self) -> None:
-        self.spark = spark_session()
-        self.spark_view_table(f"{PATH_BRONZE}/results", "results")
+    def __init__(
+        self, *, spark=None, bronze=None, silver=None, year=None, affected_years=None
+    ) -> None:
+        self._owns_spark = spark is None
+        self.spark = spark if spark is not None else spark_session()
+        self.bronze = str(bronze or PATH_BRONZE)
+        self.silver = str(silver or PATH_SILVER)
+        self.year = year or CURRENT_YEAR
+        self.affected_years = affected_years
+        self.spark_view_table(f"{self.bronze}/results", "results")
 
     def stop(self):
-        self.spark.stop()
+        if self._owns_spark:
+            self.spark.stop()
+
+    def save(self, name, frame):
+        path = f"{self.silver}/{name}"
+        years = self.affected_years
+        if years and (Path(path) / "_delta_log").exists():
+            if "dt_ref" in frame.columns:
+                predicate = f"year(dt_ref) >= {min(years)}"
+            else:
+                column = "Year" if "Year" in frame.columns else "season"
+                predicate = f"{column} IN ({','.join(map(str, sorted(years)))})"
+            # Only isolated candidates are passed with affected_years.
+            DeltaTable.forPath(self.spark, path).delete(predicate)
+            frame.filter(predicate).write.format("delta").mode("append").save(path)
+        else:
+            spark_save_table(path, frame)
 
     def cache_results(self) -> None:
         """Mantém a Bronze em memória durante transformações sequenciais."""
@@ -34,17 +59,21 @@ class SilverData:
 
     def read_save_query(self, query_name: str) -> None:
         query = self.read_sql_file(query_name)
-        df = self.spark.sql(query)
+        df = self.spark.sql(query.format(year_stop=self.year))
 
-        spark_save_table(f"{PATH_SILVER}/{query_name}", df)
+        self.save(query_name, df)
 
     def driver_n_race(self, query_name: str, round: int) -> None:
         query = self.read_sql_file(query_name)
         df = self.spark.sql(
-            query.format(year_start=1980, year_stop=CURRENT_YEAR, last_rounds=round)
+            query.format(
+                year_start=min(self.affected_years) if self.affected_years else 0,
+                year_stop=self.year,
+                last_rounds=round,
+            )
         )
 
-        spark_save_table(f"{PATH_SILVER}/{query_name}_{round}", df)
+        self.save(f"{query_name}_{round}", df)
 
     def driver_statistics(self, rounds: tuple[int, ...] = (5, 10, 20, 40, 50)) -> None:
         """Calcula todas as janelas reutilizando a sessão e a Bronze em cache."""
@@ -61,7 +90,7 @@ class SilverData:
 
         for round in rounds:
             self.spark_view_table(
-                f"{PATH_SILVER}/driver_statistic_{round}", f"driver_statistic_{round}"
+                f"{self.silver}/driver_statistic_{round}", f"driver_statistic_{round}"
             )
 
             df = self.spark.table(f"driver_statistic_{round}")
@@ -81,7 +110,7 @@ class SilverData:
             ),
             df_all,
         )
-        spark_save_table(f"{PATH_SILVER}/{table_name}", driver_features)
+        self.save(table_name, driver_features)
 
     def add_suffix(
         self,
@@ -104,14 +133,14 @@ class SilverData:
     def tb_abt(self):
         champions = "champions"
         drivers = "driver_all_statistic"
-        self.spark_view_table(f"{PATH_SILVER}/{champions}", f"{champions}")
-        self.spark_view_table(f"{PATH_SILVER}/{drivers}", f"{drivers}")
+        self.spark_view_table(f"{self.silver}/{champions}", f"{champions}")
+        self.spark_view_table(f"{self.silver}/{drivers}", f"{drivers}")
         self.read_save_query("tb_abt")
 
     def analytical_marts(self) -> None:
         """Materializa os contratos analíticos consumidos por produtos de BI."""
         self.read_save_query("mart_driver_round")
-        self.spark_view_table(f"{PATH_SILVER}/mart_driver_round", "mart_driver_round")
+        self.spark_view_table(f"{self.silver}/mart_driver_round", "mart_driver_round")
         self.read_save_query("mart_standings")
         self.validate_analytical_marts()
 
@@ -125,7 +154,7 @@ class SilverData:
             ),
         }
         for table_name, (keys, non_negative) in contracts.items():
-            frame = self.spark.read.format("delta").load(f"{PATH_SILVER}/{table_name}")
+            frame = self.spark.read.format("delta").load(f"{self.silver}/{table_name}")
             null_condition = reduce(
                 lambda left, right: left | right,
                 [F.col(column).isNull() for column in keys],
