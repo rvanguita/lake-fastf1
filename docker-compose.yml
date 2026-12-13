@@ -4,6 +4,8 @@ services:
     build:
       context: .
       dockerfile: Dockerfile
+      args:
+        AIRFLOW_VERSION: ${AIRFLOW_VERSION:-3.3.1}
     command: standalone
     ports:
       - "${AIRFLOW_PORT}:${AIRFLOW_PORT}"
@@ -19,8 +21,8 @@ services:
     restart: unless-stopped
   api-driver-champion:
     build:
-      context: ./app/api/
-      dockerfile: Dockerfile
+      context: .
+      dockerfile: app/api/Dockerfile
     ports:
       - "5002:5002"
     env_file:
@@ -28,8 +30,8 @@ services:
     restart:  unless-stopped
   streamlit:
     build:
-      context: ./app/streamlit/
-      dockerfile: Dockerfile
+      context: .
+      dockerfile: app/streamlit/Dockerfile
     ports:
       - "${STREAMLIT_PORT:-8501}:8501"
     environment:
@@ -44,27 +46,6 @@ services:
       - "api-driver-champion"
     healthcheck:
       test: ["CMD", "python", "-c", "import urllib.request; urllib.request.urlopen('http://localhost:8501/_stcore/health', timeout=3)"]
-      interval: 30s
-      timeout: 5s
-      retries: 3
-
-  dash:
-    build:
-      context: ./app/dash/
-    ports:
-      - "${DASH_PORT:-8050}:8050"
-    environment:
-      TABLE_PATH_BRONZE: "/data/bronze/results"
-      TABLE_PATH_SILVER: "/data/silver/tb_abt"
-      API_URL: "http://api-driver-champion:5002"
-    volumes:
-      - ./data/bronze/results:/data/bronze/results:ro
-      - ./data/silver/tb_abt:/data/silver/tb_abt:ro
-    restart: unless-stopped
-    depends_on:
-      - api-driver-champion
-    healthcheck:
-      test: ["CMD", "python", "-c", "import urllib.request; urllib.request.urlopen('http://localhost:8050/healthz', timeout=3)"]
       interval: 30s
       timeout: 5s
       retries: 3

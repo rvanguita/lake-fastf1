@@ -12,7 +12,7 @@ O Lake FastF1 foi construído como um projeto de engenharia de dados ponta a pon
 - **Lakehouse local:** camadas Raw, Bronze e Silver com tabelas de resultados, estatísticas, features de treino e marts analíticos.
 - **Modelo preditivo:** estimativa calibrada da probabilidade de cada piloto vencer o campeonato.
 - **Transparência:** backtests rolling-origin, baseline de pontos recentes, model card, explicações SHAP e intervalos de dispersão do ensemble.
-- **Produtos analíticos:** Streamlit Paddock com temporada, pilotos, previsão e dados do lake; Dash / Race Control com leitura rápida de temporada, corridas, previsão e eras.
+- **Produtos analíticos:** Streamlit Paddock com visão geral da temporada, corridas, pilotos, previsão, modelo e dados do lake.
 - **Integrações:** Airflow para orquestração, MLflow para tracking/registry, FastAPI para serving, MySQL para espelho analítico e S3 para arquivamento opcional.
 
 ## Arquitetura e fluxo do projeto
@@ -66,11 +66,6 @@ flowchart LR
 
     bronze --> dashboard[Streamlit\ndashboard analítico]
     marts --> dashboard
-    abt --> dashboard
-    api --> dashboard
-    bronze --> dash[Dash · Race Control]
-    abt --> dash
-    api --> dash
 ```
 
 ### Fluxo em seis etapas
@@ -95,18 +90,26 @@ Os grãos, chaves, domínios e expectativas de qualidade dos marts estão docume
 
 ## Produto analítico
 
-O Streamlit **Paddock** (tema escuro) apresenta os dados que o pipeline produz, em quatro
-páginas. A temporada escolhida na barra lateral vale para todas e fica na URL (`?ano=2024`).
+O Streamlit **Paddock** (tema escuro) apresenta os dados que o pipeline produz em seis páginas,
+com navegação no topo. A temporada escolhida no cabeçalho vale para todas as páginas e fica na
+URL (`?ano=2024`). GP, piloto e data da previsão também ficam (`?gp=`, `?piloto=`, `?vs=` e
+`?ref=`), então qualquer visão pode ser compartilhada por link.
 
 | Página | Pergunta respondida | Conteúdo |
 |---|---|---|
-| **Temporada** | Como está o campeonato? | KPIs, disputa pelo título (pontos ou posição por rodada), classificação de pilotos com forma recente, construtores e resultado de cada GP |
-| **Pilotos** | Como foi a temporada e a carreira de um piloto? | Corrida a corrida (grid → chegada), duelo com o companheiro, forma nas janelas do Silver e carreira no lake desde 1980 (`?piloto=`) |
-| **Previsão e modelo** | O que o modelo espera e por quê? | Chances de título com faixa p10–p90, evolução na temporada, explicação SHAP por piloto, importância global e model card |
-| **Dados do lake** | O que existe no lake e está íntegro? | Linhagem, catálogo Delta (versão, linhas, última escrita), regras de qualidade dos marts e cobertura por temporada |
+| **Visão geral** | Como está o campeonato? | KPIs, leitura rápida, disputa pelo título (atrás do líder, pontos ou posição por rodada), classificação com Δ de posição e forma, construtores |
+| **Corridas** | O que aconteceu em cada GP? | Mapa de resultados da temporada, pódio, margem da vitória, resultado com intervalos, grid → chegada e abandonos |
+| **Pilotos** | Como foi a temporada e a carreira de um piloto? | Corrida a corrida, confronto com o companheiro ou com qualquer piloto, forma nas últimas 5–50 rodadas e carreira no lake desde 1980 |
+| **Previsão** | O que o modelo espera e por quê? | Chances de título com faixa p10–p90 em qualquer data da temporada, pontos × chance, evolução, quem subiu e caiu e explicação SHAP |
+| **Modelo** | O modelo é confiável? | Backtests contra o baseline, calibração, importância por família e janela e limitações (model card) |
+| **Dados** | O que existe no lake e está íntegro? | Frescor, regras de qualidade do contrato, cobertura por temporada, catálogo Delta e linhagem |
 
-As leituras Delta usam projeção de colunas e filtros, com cache pela versão da tabela. Só a
-página de previsão chama a API; se ela estiver fora, as demais continuam funcionando.
+As leituras Delta usam projeção de colunas e filtros, com cache pela versão da tabela. Com
+`LAKE_READ_MODE=published`, todas as tabelas vêm das versões fixadas pelo release publicado.
+Só Previsão e Modelo chamam a API, e as respostas são validadas contra o contrato antes de
+entrar em cache. Se a API estiver fora, as demais páginas continuam funcionando. Temporadas
+com cobertura parcial no lake aparecem marcadas. A previsão de temporadas que o modelo viu no
+treino é rotulada como simulação. Detalhes em [app/streamlit/README.md](app/streamlit/README.md).
 
 ### Regras analíticas importantes
 
@@ -116,25 +119,6 @@ página de previsão chama a API; se ela estiver fora, as demais continuam funci
 - Trocas de equipe não duplicam um piloto na classificação da temporada.
 - Rodadas sem participação preservam os pontos acumulados anteriores.
 - Probabilidades de um mesmo snapshot são normalizadas entre os candidatos e somam 100% dentro da tolerância definida pela API.
-
-### Segunda interface: Dash / Race Control
-
-O [Race Control em Dash](app/dash/README.md) é uma leitura rápida e independente do
-Streamlit, com quatro páginas que começam pelos **achados** calculados dos dados:
-**Temporada** (distância para o líder e de onde vêm os pontos), **Corridas** (margem
-de vitória e detalhe de cada etapa), **Previsão** (chance do modelo × pontos na mesma
-data) e **Eras** (tendências desde 1980 e motivos de abandono por década). O estado
-fica na URL (`/corridas?ano=2024`), então qualquer visão pode ser compartilhada. Lê
-Bronze e ABT diretamente; apenas a página de previsão consulta a API.
-
-```bash
-uv run --project app/dash python app/dash/main.py
-# http://localhost:8050
-```
-
-A classificação é reconstruída dos pontos das sessões e é apresentada como “líder
-em pontos”, não como título oficial. Previsões de datas passadas aparecem como
-simulações com o modelo publicado hoje.
 
 ## Modelo preditivo
 
@@ -160,7 +144,7 @@ Os limites retornados pela API representam a dispersão entre membros do ensembl
 | Modelagem e explicabilidade | scikit-learn, SHAP |
 | Tracking e registry | MLflow |
 | API | FastAPI, Uvicorn |
-| Produto analítico | Streamlit, Dash, Plotly |
+| Produto analítico | Streamlit, Plotly |
 | Consumo externo | MySQL, Amazon S3 |
 | Ambiente | uv, Docker, Docker Compose |
 
@@ -182,7 +166,13 @@ cp .env.example .env
 docker compose up --build -d
 ```
 
-O Compose sobe Airflow, FastAPI, Streamlit e Dash. MLflow, MySQL e S3 são integrações externas e precisam ser configurados pelas variáveis de ambiente.
+Os builds usam a raiz do repositório como contexto para incluir o pacote local
+`packages/lake_contracts`, compartilhado pelos serviços. Para construir uma imagem
+isoladamente, execute da raiz, por exemplo:
+`docker build -f app/api/Dockerfile .`. O `.dockerignore` exclui `.env`, o lake e os
+ambientes virtuais do contexto; a configuração continua sendo fornecida em runtime.
+
+O Compose sobe Airflow, FastAPI, Streamlit. MLflow, MySQL e S3 são integrações externas e precisam ser configurados pelas variáveis de ambiente.
 
 | Serviço | Endereço |
 |---|---|
@@ -190,7 +180,6 @@ O Compose sobe Airflow, FastAPI, Streamlit e Dash. MLflow, MySQL e S3 são integ
 | FastAPI | <http://localhost:5002> |
 | OpenAPI | <http://localhost:5002/docs> |
 | Streamlit | <http://localhost:8501> |
-| Dash / Race Control | <http://localhost:8050> |
 
 Em containers, `MLFLOW_URI` deve apontar para um endereço acessível pela rede Docker. `localhost` dentro da API aponta para o próprio container da API.
 
@@ -211,11 +200,11 @@ O DAG do Airflow executa o caminho de ingestão, Bronze, Silver e MySQL. O coman
 |---|---|
 | Lake | `PATH_RAW`, `PATH_BRONZE`, `PATH_SILVER`, `PATH_QUERIES` |
 | MLflow | `MLFLOW_URI`, `MLFLOW_MODEL_REGISTERED`, `MLFLOW_EXPERIMENT_NAME` |
-| Serviços | `AIRFLOW_PORT`, `AIRFLOW_UID`, `API_PORT`, `API_URL`, `STREAMLIT_PORT`, `DASH_PORT` |
+| Serviços | `AIRFLOW_PORT`, `AIRFLOW_UID`, `API_PORT`, `API_URL`, `STREAMLIT_PORT` |
 | MySQL | `MYSQL_HOST`, `MYSQL_PORT`, `MYSQL_ID_TABLE`, `MYSQL_USER`, `MYSQL_PASSWORD` |
 | S3 opcional | `AWS_KEY`, `AWS_SECRET_KEY`, `REGION_NAME` |
 
-Consulte o [.env.example](.env.example) para os valores esperados. No Compose, o Streamlit lê o lake em `LAKE_ROOT=/data` (a pasta `data/` montada somente leitura); o Dash usa os caminhos `TABLE_PATH_*` definidos no `docker-compose.yml`.
+Consulte o [.env.example](.env.example) para os valores esperados. No Compose, o Streamlit lê o lake em `LAKE_ROOT=/data` (a pasta `data/` montada somente leitura). `LAKE_READ_MODE=published` faz o Streamlit ler o release publicado em vez das tabelas mais recentes.
 
 ## API de previsões
 
@@ -253,13 +242,12 @@ O exemplo acima é apenas estrutural: as demais features devem ser obtidas a par
 
 ## Qualidade, testes e performance
 
-O projeto possui quatro ambientes `uv` independentes: raiz, API, Streamlit e Dash.
+O projeto possui três ambientes `uv` independentes: raiz, API, Streamlit.
 
 ```bash
 uv run pytest
 (cd app/api && uv run pytest)
 (cd app/streamlit && uv run --locked pytest)
-(cd app/dash && uv run --locked pytest)
 uv run ruff check .
 uv run ruff format --check .
 ```
@@ -280,8 +268,7 @@ O benchmark compara leituras completas e filtradas por temporada, informando lin
 lake-fastf1/
 ├── app/
 │   ├── api/                  # previsão, explicações e model card
-│   ├── dash/                 # Race Control: temporada, corridas, previsão e eras
-│   └── streamlit/            # Paddock: views/ + lake, métricas, gráficos e cliente da API
+│   └── streamlit/            # Paddock: main.py, views/ (6 páginas) e paddock/ (lake, API, análises, gráficos)
 ├── dags/                     # DAG de ingestão e transformação
 ├── docs/                     # contratos e documentação complementar
 ├── scripts/                  # benchmarks e ferramentas de desenvolvimento

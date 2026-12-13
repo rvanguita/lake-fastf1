@@ -1,0 +1,17 @@
+.git
+.env
+**/.env
+.airflow
+data
+mlruns
+**/.venv
+**/__pycache__
+**/.pytest_cache
+**/.ruff_cache
+**/.mypy_cache
+**/*.pyc
+**/spark-warehouse
+**/dist
+**/build
+.coverage
+htmlcov

@@ -1,3 +1,4 @@
+# Tema escuro único do Paddock. paddock/theme.py espelha estes tokens (há teste para isso).
 [theme]
 base = "dark"
 primaryColor = "#3987e5"
@@ -8,6 +9,11 @@ borderColor = "#2c2c2a"
 showWidgetBorder = true
 baseRadius = "0.5rem"
 font = "sans-serif"
+headingFontSizes = ["2rem", "1.4rem", "1.15rem", "1rem", "0.95rem", "0.9rem"]
+headingFontWeights = [700, 650, 600, 600, 600, 600]
+metricValueFontSize = "1.6rem"
+metricValueFontWeight = 650
+chartCategoricalColors = ["#3987e5", "#d95926", "#199e70", "#c98500", "#d55181", "#008300", "#9085e9", "#e66767"]
 
 [client]
 toolbarMode = "minimal"

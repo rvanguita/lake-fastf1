@@ -2283,6 +2283,11 @@ wheels = [
 ]
 
 [[package]]
+name = "lake-contracts"
+version = "0.1.0"
+source = { directory = "packages/lake_contracts" }
+
+[[package]]
 name = "lake-fastf1"
 version = "0.1.0"
 source = { editable = "." }
@@ -2298,6 +2303,7 @@ dependencies = [
     { name = "ipykernel" },
     { name = "ipywidgets" },
     { name = "jupyterlab" },
+    { name = "lake-contracts" },
     { name = "matplotlib" },
     { name = "mlflow" },
     { name = "notebook" },
@@ -2336,6 +2342,7 @@ requires-dist = [
     { name = "ipykernel", specifier = ">=6.25.0" },
     { name = "ipywidgets", specifier = ">=8.1.8" },
     { name = "jupyterlab", specifier = ">=4.0.0" },
+    { name = "lake-contracts", directory = "packages/lake_contracts" },
     { name = "matplotlib", specifier = ">=3.7.0" },
     { name = "mlflow", specifier = ">=3.15.1" },
     { name = "notebook", specifier = ">=7.0.0" },

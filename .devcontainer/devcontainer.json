@@ -22,8 +22,7 @@
     "containerEnv": {
         "JAVA_HOME": "/usr/lib/jvm/java-17-openjdk",
         "PYSPARK_PYTHON": "/usr/local/bin/python",
-        "PYSPARK_DRIVER_PYTHON": "/usr/local/bin/python",
-        "PYSPARK_SUBMIT_ARGS": "--packages io.delta:delta-spark_2.12:3.2.1 pyspark-shell"
+        "PYSPARK_DRIVER_PYTHON": "/usr/local/bin/python"
     },
     "customizations": {
         "vscode": {

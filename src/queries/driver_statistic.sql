@@ -3,8 +3,7 @@ WITH dim_dates AS (
         DISTINCT date(Date) AS dt_ref
         , Year AS ref_year
     FROM results
-    WHERE Year BETWEEN (SELECT MIN(Year) FROM results) AND '{year_stop}'
-    -- WHERE Year BETWEEN ('{year_start}') AND ('{year_stop}')
+    WHERE Year BETWEEN '{year_start}' AND '{year_stop}'
 ),
 interval_sessions AS (
     SELECT 
@@ -114,6 +113,54 @@ FROM tb_results
 GROUP BY dt_ref, DriverId
 )
 
-SELECT *
-FROM tb_statistic
-ORDER BY dt_ref desc, DriverId
+SELECT
+    e.dt_ref,
+    e.DriverId,
+    COALESCE(s.qty_seasons, 0) AS qty_seasons,
+    COALESCE(s.qty_sessions, 0) AS qty_sessions,
+    COALESCE(s.qty_sessions_finished, 0) AS qty_sessions_finished,
+    COALESCE(s.qty_1place, 0) AS qty_1place,
+    COALESCE(s.qty_2place, 0) AS qty_2place,
+    COALESCE(s.qty_3place, 0) AS qty_3place,
+    COALESCE(s.qty_place, 0) AS qty_place,
+    COALESCE(s.total_points, 0) AS total_points,
+    s.avg_gridposition,
+    s.avg_position,
+    COALESCE(s.qty_gridposition_1, 0) AS qty_gridposition_1,
+    COALESCE(s.qty_poli_win, 0) AS qty_poli_win,
+    COALESCE(s.qty_sessions_with_points, 0) AS qty_sessions_with_points,
+    COALESCE(s.qty_sessions_with_overtake, 0) AS qty_sessions_with_overtake,
+    s.avg_overtake,
+    COALESCE(s.qty_pos5, 0) AS qty_pos5,
+    COALESCE(s.qty_gridpos5, 0) AS qty_gridpos5,
+    COALESCE(s.qty_sessions_r, 0) AS qty_sessions_r,
+    COALESCE(s.qty_sessions_s, 0) AS qty_sessions_s,
+    COALESCE(s.qty_sessions_finished_r, 0) AS qty_sessions_finished_r,
+    COALESCE(s.qty_sessions_finished_s, 0) AS qty_sessions_finished_s,
+    COALESCE(s.qty_1place_r, 0) AS qty_1place_r,
+    COALESCE(s.qty_1place_s, 0) AS qty_1place_s,
+    COALESCE(s.qty_place_r, 0) AS qty_place_r,
+    COALESCE(s.qty_place_s, 0) AS qty_place_s,
+    COALESCE(s.total_points_r, 0) AS total_points_r,
+    COALESCE(s.total_points_s, 0) AS total_points_s,
+    s.avg_gridposition_r,
+    s.avg_gridposition_s,
+    s.avg_position_r,
+    s.avg_position_s,
+    COALESCE(s.qty_gridposition_1_r, 0) AS qty_gridposition_1_r,
+    COALESCE(s.qty_gridposition_1_s, 0) AS qty_gridposition_1_s,
+    COALESCE(s.qty_poli_win_r, 0) AS qty_poli_win_r,
+    COALESCE(s.qty_poli_win_s, 0) AS qty_poli_win_s,
+    COALESCE(s.qty_sessions_with_points_r, 0) AS qty_sessions_with_points_r,
+    COALESCE(s.qty_sessions_with_points_s, 0) AS qty_sessions_with_points_s,
+    COALESCE(s.qty_sessions_with_overtake_r, 0) AS qty_sessions_with_overtake_r,
+    COALESCE(s.qty_sessions_with_overtake_s, 0) AS qty_sessions_with_overtake_s,
+    s.avg_overtake_r,
+    s.avg_overtake_s,
+    COALESCE(s.qty_pos5_r, 0) AS qty_pos5_r,
+    COALESCE(s.qty_pos5_S, 0) AS qty_pos5_S,
+    COALESCE(s.qty_gridpos5_r, 0) AS qty_gridpos5_r,
+    COALESCE(s.qty_gridpos5_S, 0) AS qty_gridpos5_S
+FROM eligible_drivers e
+LEFT JOIN tb_statistic s ON e.dt_ref = s.dt_ref AND e.DriverId = s.DriverId
+ORDER BY e.dt_ref DESC, e.DriverId

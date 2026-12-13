@@ -19,6 +19,7 @@ ENV UV_LINK_MODE=copy \
        UV_PROJECT_ENVIRONMENT=/usr/local
 
 COPY pyproject.toml uv.lock /tmp/pip-tmp/
+COPY packages/lake_contracts /tmp/pip-tmp/packages/lake_contracts
 
 RUN cd /tmp/pip-tmp && uv sync --frozen --no-install-project \
        && rm -rf /tmp/pip-tmp

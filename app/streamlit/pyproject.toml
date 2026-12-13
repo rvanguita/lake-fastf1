@@ -4,12 +4,13 @@ version = "0.1.0"
 description = "Lake FastF1 · Paddock — Streamlit dashboard"
 requires-python = ">=3.13"
 dependencies = [
+    "lake-contracts",
     "deltalake>=1.6.2",
     "pandas>=2.0.0,<3.0.0",
     "plotly>=5.0.0",
     "pyarrow>=19",
     "requests>=2.31.0",
-    "streamlit>=1.61.1",
+    "streamlit>=1.62.0",
 ]
 
 [dependency-groups]
@@ -17,7 +18,7 @@ dev = [
     "pytest>=8.3",
 ]
 
-# Flat module service (main + views/), not a distributable
+# Streamlit service (main + paddock/ + views/), not a distributable
 # package — tell uv not to build/install it, only its dependencies.
 [tool.uv]
 package = false
@@ -30,8 +31,11 @@ build-backend = "hatchling.build"
 testpaths = ["tests"]
 pythonpath = ["."]
 
-# The sibling modules are first-party — a bare `data/` dir at the repo root
-# otherwise makes ruff's isort treat only `import data` as local.
+# The app library is first-party: a bare `data/` dir at the repo root would
+# otherwise confuse ruff's isort about what is local.
 [tool.ruff.lint.isort]
-known-first-party = ["charts", "fmt", "lake", "main", "metrics", "model_api", "ui"]
+known-first-party = ["main", "paddock"]
 
+
+[tool.uv.sources]
+lake-contracts = { path = "../../packages/lake_contracts" }

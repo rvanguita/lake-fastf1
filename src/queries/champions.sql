@@ -7,7 +7,7 @@ SELECT
     , SUM(CASE WHEN Mode = 'Race' AND Position = 2 THEN 1 ELSE 0 END) AS second_places
     , SUM(CASE WHEN Mode = 'Race' AND Position = 3 THEN 1 ELSE 0 END) AS third_places
 FROM results
-WHERE Year < YEAR(current_date())
+WHERE Year < '{year_stop}'
 GROUP BY 
     Year
     , DriverId
@@ -21,7 +21,7 @@ SELECT
     *
     , ROW_NUMBER() OVER (
         PARTITION BY Year
-        ORDER BY total_points DESC, wins DESC, second_places DESC, third_places DESC
+        ORDER BY total_points DESC, wins DESC, second_places DESC, third_places DESC, DriverId
     ) as rank_driver
 FROM year_driver_points
 )

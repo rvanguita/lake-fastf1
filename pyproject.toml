@@ -8,6 +8,7 @@ authors = [
 ]
 requires-python = ">=3.13"
 dependencies = [
+    "lake-contracts",
     "apache-airflow>=3.3.1",
     "boto3>=1.43.69",
     "delta-spark==3.3.2",
@@ -57,3 +58,6 @@ pythonpath = ["."]
 markers = [
     "slow: needs Spark/Java, network or external services",
 ]
+
+[tool.uv.sources]
+lake-contracts = { path = "packages/lake_contracts" }
