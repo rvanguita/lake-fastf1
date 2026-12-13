@@ -1,236 +1,267 @@
-"""Pilotos: temporada, corrida a corrida, companheiros, carreira e forma no Silver."""
+"""Pilotos: temporada de um piloto, confrontos diretos, forma recente e carreira."""
 
-from datetime import date
-
+import pandas as pd
 import streamlit as st
+from lake_contracts import WINDOWS
 
-import charts
-import fmt
-import lake
-import metrics
-import ui
+from paddock import charts, components, data, drivers, fmt, lake, quality, settings
+from paddock import season as analysis
+from paddock.components import note
 
-season = ui.season()
+year = components.require_season()
 try:
-    standings = lake.read(
-        "silver", "mart_standings", filters=lake.season_filter(season)
-    )
-    results = lake.read(
-        "silver", "mart_driver_round", filters=lake.season_filter(season)
-    )
+    results = data.race_results(year)
+    standings = data.standings(year)
+    sessions = data.sessions(year)
 except lake.LakeUnavailable as exc:
-    ui.unavailable(str(exc))
+    components.callout("offline", str(exc), title="Lake indisponível")
     st.stop()
 
-table = metrics.standings_table(standings, results)
+table = analysis.standings_table(standings, results)
 if table.empty:
-    ui.header("Pilotos", f"Temporada {season}")
-    st.info("Não há resultados desta temporada nos marts do Silver.")
+    components.page_header(f"Pilotos de {year}")
+    components.callout("empty", "Esta temporada ainda não tem pilotos nos marts.")
     st.stop()
 
-names = dict(zip(table["driver_id"], table["driver"], strict=True))
-title, picker = st.columns([3, 1], vertical_alignment="bottom")
+names = table["driver"].tolist()
+ids = dict(zip(table["driver"], table["driver_id"], strict=True))
+name = st.selectbox(
+    "Piloto",
+    names,
+    index=0,
+    key="piloto",
+    bind="query-params",
+    help="Pilotos na ordem do campeonato. Vai para a URL como ?piloto=.",
+    width=320,
+)
+driver_id = ids[name]
+profile = drivers.profile(standings, results, driver_id)
+mine = sessions[sessions["DriverId"].eq(driver_id)].sort_values("Date")
+identity = mine.iloc[-1] if len(mine) else pd.Series(dtype=object)
+photos = mine["HeadshotUrl"].fillna("").astype(str)
+photos = photos[photos.str.startswith("http")]
 
-
-def select_driver():
-    st.query_params["piloto"] = names[st.session_state["piloto"]]
-
-
-with picker:
-    requested_driver = st.query_params.get("piloto")
-    st.session_state["piloto"] = next(
-        (identifier for identifier, name in names.items() if name == requested_driver),
-        next(iter(names)),
-    )
-    # ?piloto=<nome> reproduz a visão; um nome fora da temporada volta ao líder.
-    driver_id = st.selectbox(
-        "Piloto",
-        list(names),
-        format_func=names.get,
-        key="piloto",
-        on_change=select_driver,
-    )
-profile = metrics.driver_season(standings, results, driver_id)
-with title:
-    ui.header(
-        profile["driver"],
-        f"Temporada {season} · {profile['team']}",
-        badge=(f"{fmt.ordinal(profile['rank'])} no campeonato", "blue"),
-    )
-
-try:
-    bronze = lake.read(
-        "bronze",
-        "results",
-        columns=["DriverId", "Date", "DriverNumber", "HeadshotUrl", "CountryCode"],
-        filters=(("Year", "=", season), ("DriverId", "=", driver_id)),
-    ).sort_values("Date")
-except lake.LakeUnavailable:
-    bronze = None
-
-photo, stats = st.columns([1, 5], vertical_alignment="center")
+photo, header = st.columns([1, 9], vertical_alignment="center")
 with photo:
-    url = (
-        ""
-        if bronze is None or bronze.empty
-        else str(bronze.iloc[-1]["HeadshotUrl"] or "")
-    )
-    if url.startswith("https://"):
-        st.image(url, width=140)
-    number = (
-        ""
-        if bronze is None or bronze.empty
-        else str(bronze.iloc[-1]["DriverNumber"] or "")
-    )
-    st.caption(f"#{number} · {profile['code']}" if number else profile["code"])
-with stats:
-    ui.kpis(
-        [
-            ("Pontos", fmt.points(profile["points"]), None),
-            ("Vitórias", str(profile["wins"]), f"{profile['podiums']} pódios"),
-            (
-                "Poles",
-                str(profile["poles"]),
-                f"grid médio {fmt.number(profile['avg_grid'], 1)}",
-            ),
-            (
-                "Chegada média",
-                fmt.number(profile["avg_finish"], 1),
-                "concluídas",
-            ),
-            ("Abandonos", str(profile["dnfs"]), f"em {profile['starts']} largadas"),
-        ]
-    )
-
-with st.container(border=True):
-    ui.section(
-        "Corrida a corrida",
-        "Círculo vazio = largada · círculo cheio = chegada · × = não completou",
-    )
-    ui.plot(
-        charts.race_by_race(metrics.race_by_race(results, driver_id), profile["color"])
-    )
-
-left, right = st.columns([1, 2], gap="large")
-with left:
-    ui.section(
-        "Duelo com o companheiro", "Corridas principais em que dividiram a equipe"
-    )
-    duels = metrics.teammate_duels(results, driver_id)
-    if duels.empty:
-        st.info("Sem companheiro de equipe registrado nesta temporada.")
-    for duel in duels.itertuples():
-        with st.container(border=True):
-            st.markdown(f"**vs {duel.teammate}** · {duel.races} corridas juntos")
-            a, b = st.columns(2)
-            a.metric("À frente na corrida", f"{duel.race_ahead}/{duel.races}")
-            b.metric("À frente no grid", f"{duel.grid_ahead}/{duel.grid_races}")
-            st.metric(
-                "Pontos nas mesmas corridas",
-                fmt.points(duel.points),
-                delta=f"{fmt.points(duel.points_mate)} do companheiro",
-                delta_color="off",
-                delta_arrow="off",
-            )
-
-with right:
-    ui.section(
-        "Forma nas janelas do Silver",
-        "Últimas N sessões (Race + Sprint) na data mais recente da ABT",
-    )
-    columns = [
-        "dt_ref",
-        "DriverId",
-        *[
-            f"{metric}_{window}"
-            for metric in metrics.WINDOW_METRICS
-            for window in metrics.WINDOWS
-        ],
+    if len(photos):
+        st.image(photos.iloc[-1], width=88)
+with header:
+    details = [
+        part
+        for part in (
+            profile["team"],
+            f"nº {identity['DriverNumber']}"
+            if pd.notna(identity.get("DriverNumber"))
+            else None,
+            identity.get("CountryCode")
+            if isinstance(identity.get("CountryCode"), str)
+            else None,
+        )
+        if part
     ]
-    try:
-        abt = lake.read(
-            "silver",
-            "tb_abt",
-            columns=columns,
-            filters=(
-                ("DriverId", "=", driver_id),
-                ("dt_ref", ">=", date(season, 1, 1)),
-                ("dt_ref", "<", date(season + 1, 1, 1)),
-            ),
-        )
-    except lake.LakeUnavailable as exc:
-        abt = None
-        st.info(str(exc))
-    if abt is not None and not abt.empty:
-        latest = abt.sort_values("dt_ref").iloc[-1]
-        st.dataframe(
-            metrics.window_form(latest),
-            hide_index=True,
-            column_config={
-                "window": st.column_config.TextColumn("Janela"),
-                "Pontos": st.column_config.NumberColumn(format="%g"),
-                "Grid médio": st.column_config.NumberColumn(format="%.1f"),
-                "Chegada média": st.column_config.NumberColumn(format="%.1f"),
-            },
-        )
-        st.caption(f"Referência: {fmt.day(latest['dt_ref'])}")
-    elif abt is not None:
-        st.info("A ABT não tem linhas deste piloto na temporada.")
-
-with st.expander("Carreira no lake", expanded=False):
-    ui.section(
-        "Histórico por temporada",
-        "Todas as temporadas do piloto disponíveis no lake (1980 em diante)",
+    components.page_header(
+        name,
+        caption=" · ".join(details) + f" · {fmt.ordinal(profile['rank'])} em {year}",
     )
-    try:
-        career_standings = lake.read(
-            "silver",
-            "mart_standings",
-            columns=[
-                "season",
-                "round_number",
-                "team_name",
-                "championship_rank",
-                "cumulative_points",
-            ],
-            filters=(("driver_id", "=", driver_id),),
+
+components.stat_row(
+    [
+        note(
+            "Posição",
+            fmt.ordinal(profile["rank"]),
+            delta=f"{fmt.points(profile['gap'])} pts atrás do líder"
+            if profile["gap"]
+            else "líder",
+        ),
+        note(
+            "Pontos",
+            fmt.points(profile["points"]),
+            help="Pontos acumulados por rodada (corrida + sprint).",
+        ),
+        note("Vitórias", fmt.number(profile["wins"])),
+        note("Pódios", fmt.number(profile["podiums"])),
+        note(
+            "Poles",
+            fmt.number(profile["poles"]),
+            help="Largadas em 1º no grid oficial.",
+        ),
+        note(
+            "Abandonos",
+            fmt.number(profile["dnfs"]),
+            delta=f"em {fmt.count(profile['starts'], 'largada', 'largadas')}",
+        ),
+        note(
+            "Chegada média",
+            fmt.number(profile["avg_finish"], 1),
+            help="Média das posições de chegada nas corridas que completou.",
+        ),
+        note(
+            "Grid médio",
+            fmt.number(profile["avg_grid"], 1),
+            help="Média das posições de largada.",
+        ),
+    ]
+)
+
+components.section(
+    "Corrida a corrida",
+    caption="Círculo vazio = largada; círculo cheio = chegada; × = não completou.",
+)
+races = drivers.race_by_race(results, driver_id)
+components.plot(charts.race_by_race(races, profile["color"]), key="corridas")
+
+
+def duel_block(other: str, *, same_team: bool) -> None:
+    other_id = ids.get(other)
+    duel = drivers.head_to_head(results, driver_id, other_id, same_team=same_team)
+    if not duel.get("races"):
+        components.callout(
+            "empty", "Sem corridas disputadas pelos dois nesta temporada."
         )
-        career_results = lake.read(
-            "silver",
-            "mart_driver_round",
-            columns=["season", "official_finish", "official_grid", "started"],
-            filters=(("driver_id", "=", driver_id),),
+        return
+    colors = (
+        profile["color"],
+        table.loc[table["driver_id"].eq(other_id), "color"].iloc[0],
+    )
+    components.plot(
+        charts.duel(
+            drivers.duel_rows(duel),
+            (fmt.short_name(name), fmt.short_name(other)),
+            colors,
+        ),
+        key=f"duelo_{'equipe' if same_team else 'livre'}_{other_id}",
+    )
+    st.caption(
+        f"{fmt.count(duel['races'], 'corrida disputada', 'corridas disputadas')} pelos dois"
+        + (" pela mesma equipe" if same_team else "")
+        + ". Grid só conta quando os dois tiveram posição de largada."
+    )
+
+
+left, right = st.columns(2, gap="large")
+with left:
+    components.section("Contra o companheiro")
+    mates = [
+        table.loc[table["driver_id"].eq(mate), "driver"].iloc[0]
+        for mate in drivers.teammates(results, driver_id)
+        if mate in set(table["driver_id"])
+    ]
+    if not mates:
+        components.callout(
+            "empty", "Nenhum companheiro de equipe nas corridas do lake."
         )
-        coverage = metrics.coverage(
-            lake.read("bronze", "results", columns=["Year", "Mode", "RoundNumber"]),
-            current=metrics.current_year(),
-        )
-    except lake.LakeUnavailable as exc:
-        st.info(str(exc))
     else:
-        history = metrics.career(career_standings, career_results).merge(
-            coverage[["season", "status"]], on="season", how="left"
-        )
-        chart, grid = st.columns([1, 2], gap="large")
-        with chart:
-            ui.plot(charts.career(history))
-        with grid:
-            st.dataframe(
-                history.sort_values("season", ascending=False),
-                hide_index=True,
-                height=ui.table_height(len(history)),
-                column_config={
-                    "season": st.column_config.NumberColumn("Ano", format="%d"),
-                    "team": "Equipe",
-                    "rank": st.column_config.NumberColumn("Pos", format="%dº"),
-                    "points": st.column_config.NumberColumn("Pontos", format="%g"),
-                    "wins": "Vitórias",
-                    "podiums": "Pódios",
-                    "poles": "Poles",
-                    "starts": "Largadas",
-                    "status": st.column_config.TextColumn(
-                        "Cobertura",
-                        help="Temporadas parciais têm corridas faltando no lake",
-                    ),
-                },
+        mate = (
+            st.segmented_control(
+                "Companheiro", mates, default=mates[0], required=True, key="companheiro"
             )
+            if len(mates) > 1
+            else mates[0]
+        )
+        duel_block(mate, same_team=True)
+with right:
+    components.section("Comparar com")
+    others = [other for other in names if other != name]
+    rival = st.selectbox(
+        "Comparar com",
+        others,
+        index=None,
+        placeholder="Escolha um piloto",
+        key="vs",
+        bind="query-params",
+        label_visibility="collapsed",
+    )
+    if rival:
+        duel_block(rival, same_team=False)
+        components.plot(
+            charts.lines(
+                drivers.cumulative(standings, [driver_id, ids[rival]]),
+                y_title="Pontos acumulados",
+            ),
+            key="comparacao",
+        )
+    else:
+        st.caption(
+            "Confronto direto e pontos acumulados lado a lado com qualquer piloto."
+        )
+
+components.section(
+    "Forma recente",
+    caption="Sessões (corrida e sprint) nas últimas N rodadas antes da última data do lake: "
+    "são os números que alimentam o modelo de previsão.",
+)
+columns = [
+    f"{metric}_{window}" for metric in drivers.FORM_METRICS for window in WINDOWS
+]
+try:
+    abt = data.abt(year, columns, driver_id=driver_id)
+except lake.LakeUnavailable as exc:
+    abt = pd.DataFrame()
+    components.callout("offline", str(exc))
+if abt.empty:
+    components.callout("empty", "A ABT não tem linhas deste piloto nesta temporada.")
+else:
+    row = abt.sort_values("dt_ref").iloc[-1]
+    form = drivers.recent_form(row)
+    decimals = {"Pontos": None, "Grid médio": 1, "Chegada média": 1}
+    for column in form.columns[1:]:
+        digits = decimals.get(column, 0)
+        form[column] = form[column].map(
+            fmt.points
+            if digits is None
+            else (lambda value, d=digits: fmt.number(value, d))
+        )
+    st.dataframe(
+        form,
+        hide_index=True,
+        column_config={
+            "window": st.column_config.TextColumn("Janela", width="medium"),
+            **{column: components.number_text() for column in form.columns[1:]},
+        },
+    )
+    st.caption(f"Referência: {fmt.day(row['dt_ref'])}.")
+
+components.section("Carreira no lake")
+try:
+    career_standings, career_results = data.career(driver_id)
+    coverage = quality.coverage(data.coverage_index(), current=settings.current_year())
+except lake.LakeUnavailable as exc:
+    components.callout("offline", str(exc))
+    st.stop()
+career = drivers.career(career_standings, career_results)
+if career.empty:
+    components.callout("empty", "Sem temporadas deste piloto nos marts.")
+    st.stop()
+status = coverage.set_index("season")["status"]
+career["coverage"] = career["season"].map(status).fillna("")
+career["points"] = career["points"].map(fmt.points)
+partial = career[career["coverage"].eq("parcial")]["season"].tolist()
+if len(career) > 1:
+    components.plot(charts.career(career), key="carreira")
+st.dataframe(
+    career.rename(
+        columns={
+            "season": "Temporada",
+            "team": "Equipe",
+            "rank": "Posição",
+            "points": "Pontos",
+            "wins": "Vitórias",
+            "podiums": "Pódios",
+            "poles": "Poles",
+            "starts": "Largadas",
+            "coverage": "Cobertura",
+        }
+    ).sort_values("Temporada", ascending=False),
+    hide_index=True,
+    column_config={
+        "Temporada": st.column_config.NumberColumn(format="%d", width="small"),
+        "Posição": st.column_config.NumberColumn(format="%dº", width="small"),
+        "Pontos": components.number_text(),
+    },
+)
+if partial:
+    st.caption(
+        ":material/data_alert: Temporadas com cobertura parcial no lake: "
+        + ", ".join(str(value) for value in partial)
+        + ". Posição e pontos refletem só as corridas ingeridas."
+    )

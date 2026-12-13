@@ -1,19 +1,13 @@
-"""Dados do lake: linhagem, catálogo Delta, regras de qualidade e cobertura."""
+"""Dados: frescor, qualidade, cobertura, catálogo e linhagem do lake.
+
+Funciona sem a API e mostra o que der quando parte do lake está indisponível.
+"""
 
 import pandas as pd
 import streamlit as st
 
-import charts
-import fmt
-import lake
-import metrics
-import ui
-
-ui.header(
-    "Dados do lake",
-    "Plataforma",
-    meta="Raw → Bronze → Silver, orquestrado pelo Airflow; o modelo lê a ABT do Silver.",
-)
+from paddock import charts, components, data, fmt, lake, quality, settings
+from paddock.components import Stat, note
 
 LINEAGE = """
 digraph {
@@ -28,193 +22,192 @@ digraph {
   champions [label="Silver\\nchampions"];
   abt [label="Silver\\ntb_abt"];
   marts [label="Silver\\nmart_standings\\nmart_driver_round"];
+  release [label="Release publicado\\nmanifesto + versões", fillcolor="#262624"];
   mlflow [label="MLflow\\nmodelo registrado"];
   api [label="FastAPI\\n/v1/predict"];
-  apps [label="Streamlit", fillcolor="#1c2b40", color="#3987e5"];
+  apps [label="Paddock\\n(Streamlit)", fillcolor="#1c2b40", color="#3987e5"];
   mysql [label="MySQL\\nespelho", fillcolor="#262624"];
   fastf1 -> raw -> bronze;
   bronze -> stats -> abt; bronze -> champions -> abt; bronze -> marts;
   abt -> mlflow -> api -> apps; marts -> apps; bronze -> apps;
+  bronze -> release [style=dashed]; marts -> release [style=dashed];
+  abt -> release [style=dashed]; release -> apps [style=dashed];
   bronze -> mysql; marts -> mysql [style=dashed];
 }
 """
 
-
 try:
-    infos = [lake.table_info(layer, name) for layer, name in lake.delta_tables()]
+    published = lake.release()
 except lake.LakeUnavailable as exc:
-    ui.unavailable(str(exc))
-    st.stop()
-catalog = pd.DataFrame([info for info in infos if info.get("available")])
-raw = lake.raw_files()
-if catalog.empty:
-    ui.unavailable("Nenhuma tabela Delta encontrada em " + str(lake.lake_root()))
+    published = None
+    components.page_header("Dados do lake")
+    components.callout("offline", str(exc), title="Release publicado indisponível")
     st.stop()
 
-bronze_write = catalog.loc[catalog["layer"].eq("bronze"), "last_write"].max()
-catalog["description"] = catalog["table"].map(metrics.CATALOG).fillna("")
-catalog["state"] = "atualizada"
-# Silver escrito antes da última ingestão do Bronze não reflete os dados mais novos.
-catalog.loc[
-    catalog["layer"].eq("silver") & (catalog["last_write"] < bronze_write),
-    "state",
-] = "desatualizada"
-catalog.loc[catalog["table"].isin(metrics.LEGACY_TABLES), "state"] = "legada"
-
-silver = catalog[catalog["layer"].eq("silver")]
-ui.kpis(
-    [
-        ("Tabelas Delta", str(len(catalog)), f"{len(silver)} no Silver"),
+catalog = quality.catalog(
+    [lake.table_info(layer, name) for layer, name in lake.tables()]
+)
+raw = lake.raw_inventory()
+mode = "Release publicado" if published else "Leitura direta (legacy)"
+badges = [(mode, "blue" if published else "gray", ":material/inventory_2:")]
+if published:
+    badges.append((f"Release {published['release_id']}", "gray", None))
+    badges.append(
         (
+            f"Qualidade: {published['quality']}",
+            "green" if published["quality"] == "passed" else "orange",
+            ":material/fact_check:",
+        )
+    )
+components.page_header(
+    "Dados do lake",
+    caption=f"Raiz: {settings.lake_root()}. Metadados lidos do log Delta: nenhuma tabela é "
+    "lida por completo nesta página, exceto as colunas usadas pelas regras de qualidade.",
+    badges=badges,
+)
+if catalog.empty:
+    components.callout(
+        "offline",
+        f"Nenhuma tabela Delta encontrada em {settings.lake_root()}. Execute o pipeline "
+        "(`docker compose up` e o DAG data-pipeline) ou confira LAKE_ROOT.",
+        title="Lake vazio",
+    )
+    st.stop()
+
+fresh = quality.freshness(catalog)
+silver = catalog[catalog["layer"].eq("silver")]
+try:
+    last_event = data.last_event()
+except lake.LakeUnavailable:
+    last_event = None
+components.stat_row(
+    [
+        note(
+            "Última etapa nos marts",
+            fmt.day(last_event),
+            help="Data da etapa mais recente em mart_standings.",
+        ),
+        note(
+            "Última ingestão",
+            fmt.day(fresh["bronze_write"]),
+            delta=f"Bronze versão {fresh['bronze_version']}"
+            if fresh["bronze_version"] is not None
+            else None,
+        ),
+        note(
+            "Silver desatualizado",
+            fmt.number(fresh["stale"]),
+            delta="tabelas escritas antes do Bronze"
+            if fresh["stale"]
+            else "tudo em dia",
+            help="Tabelas do Silver escritas antes da última ingestão do Bronze.",
+        ),
+        note(
             "Linhas no Silver",
             fmt.number(silver["rows"].sum()),
-            f"{fmt.number(silver['size_mb'].sum(), 1)} MB",
+            delta=f"{len(catalog)} tabelas Delta",
         ),
-        (
-            "Arquivos Raw",
+        Stat(
+            "Sessões Raw",
             fmt.number(raw["files"]),
-            f"{fmt.number(raw['size_mb'], 1)} MB em Parquet",
-        ),
-        (
-            "Última ingestão",
-            fmt.day(bronze_write),
-            f"Bronze versão {int(catalog.loc[catalog['layer'].eq('bronze'), 'version'].max())}",
+            help=f"Mais recente: {raw['latest']}" if raw["latest"] else None,
         ),
     ]
 )
 
-
-def quality_section() -> None:
-    ui.section(
-        "Regras de qualidade", "Contrato analítico dos marts, da ABT e de champions"
-    )
-    try:
-        checks = metrics.quality_checks(
-            lake.read(
-                "silver",
-                "mart_standings",
-                columns=["season", "round_number", "driver_id", "round_points"],
-            ),
-            lake.read(
-                "silver",
-                "mart_driver_round",
-                columns=[
-                    "season",
-                    "round_number",
-                    "driver_id",
-                    "result_status",
-                    "started",
-                ],
-            ),
-            lake.read("silver", "tb_abt", columns=["dt_ref", "DriverId"]),
-            lake.read("silver", "champions", columns=["Year"]),
-        )
-    except lake.LakeUnavailable as exc:
-        st.info(str(exc))
-        return
+components.section(
+    "Regras de qualidade",
+    caption="Contrato analítico (docs/analytics-data-contract.md) sobre os marts, a ABT e "
+    "champions.",
+)
+try:
+    checks = quality.checks(*data.quality_inputs())
+except lake.LakeUnavailable as exc:
+    components.callout("offline", str(exc))
+else:
     passed = int(checks["status"].eq("ok").sum())
     st.progress(
         passed / len(checks), text=f"{passed} de {len(checks)} regras atendidas"
     )
     st.dataframe(
-        checks.style.map(
-            lambda value: (
-                "color: #0ca30c; font-weight: 600"
-                if value == "ok"
-                else "color: #e66767; font-weight: 600"
-            ),
-            subset=["status"],
-        ),
+        checks.assign(status=checks["status"].map({"ok": "✓ ok", "falha": "✗ falha"})),
         hide_index=True,
         column_config={
             "check": "Regra",
             "table": "Tabela",
-            "status": "Resultado",
+            "status": st.column_config.TextColumn("Resultado", width="small"),
             "failures": st.column_config.NumberColumn("Violações", width="small"),
             "detail": "Critério",
         },
     )
 
-
-def coverage_section() -> None:
-    ui.section("Cobertura por temporada", "Corridas principais no Bronze")
-    try:
-        coverage = metrics.coverage(
-            lake.read("bronze", "results", columns=["Year", "Mode", "RoundNumber"]),
-            current=metrics.current_year(),
-        )
-    except lake.LakeUnavailable as exc:
-        st.info(str(exc))
-        return
-    ui.plot(charts.coverage(coverage))
+components.section(
+    "Cobertura por temporada",
+    caption="Corridas principais e sprints no Bronze. Parcial = menos de 75% da mediana de "
+    "corridas; a temporada do ano corrente fica em andamento.",
+)
+try:
+    coverage = quality.coverage(data.coverage_index(), current=settings.current_year())
+except lake.LakeUnavailable as exc:
+    components.callout("offline", str(exc))
+else:
+    components.plot(charts.coverage(coverage), key="cobertura")
     partial = coverage.loc[coverage["status"].eq("parcial"), "season"].tolist()
     if partial:
-        st.caption(
-            "Temporadas parciais (menos de 75% da mediana de corridas): "
-            + ", ".join(str(year) for year in partial)
-            + ". Totais dessas temporadas não representam o campeonato completo."
+        components.callout(
+            "partial",
+            "Temporadas com cobertura parcial: "
+            + ", ".join(str(value) for value in partial)
+            + ". Classificação e líder dessas temporadas não representam o campeonato "
+            "completo.",
         )
 
-
-with st.container(border=True):
-    quality_section()
-
-with st.container(border=True):
-    ui.section(
-        "Catálogo", "Metadados do log Delta · nenhuma tabela é lida por completo"
-    )
-    layer = st.segmented_control(
-        "Camada", ["Todas", "Bronze", "Silver"], default="Todas", required=True
-    )
-    visible_catalog = (
-        catalog if layer == "Todas" else catalog[catalog["layer"].eq(layer.lower())]
-    )
-    st.dataframe(
-        visible_catalog.sort_values(["layer", "table"]),
-        hide_index=True,
-        column_order=[
-            "layer",
-            "table",
-            "description",
-            "state",
-            "version",
-            "rows",
-            "columns",
-            "files",
-            "size_mb",
-            "last_write",
-            "operation",
-        ],
-        column_config={
-            "layer": st.column_config.TextColumn("Camada", width="small"),
-            "table": st.column_config.TextColumn("Tabela"),
-            "description": st.column_config.TextColumn("Conteúdo", width="large"),
-            "state": st.column_config.TextColumn(
-                "Estado",
-                help="desatualizada = escrita antes da última ingestão do Bronze; "
-                "legada = fora do DAG",
+components.section(
+    "Catálogo", caption="Uma linha por tabela Delta do Bronze e do Silver."
+)
+layer = st.segmented_control(
+    "Camada",
+    ["Todas", "Bronze", "Silver"],
+    default="Todas",
+    required=True,
+    key="camada",
+)
+shown = catalog if layer == "Todas" else catalog[catalog["layer"].eq(layer.lower())]
+st.dataframe(
+    pd.DataFrame(
+        {
+            "Tabela": shown["layer"] + "/" + shown["table"],
+            "Descrição": shown["description"],
+            "Estado": shown["state"],
+            "Versão": shown["version"],
+            "Linhas": shown["rows"].map(fmt.number),
+            "MB": shown["size_mb"].map(lambda value: fmt.number(value, 1)),
+            "Última escrita": shown["last_write"].map(
+                lambda value: (
+                    value.strftime("%d/%m/%Y %H:%M") if pd.notna(value) else "—"
+                )
             ),
-            "version": st.column_config.NumberColumn("Versão", width="small"),
-            "rows": st.column_config.NumberColumn("Linhas", format="localized"),
-            "columns": st.column_config.NumberColumn("Colunas", width="small"),
-            "files": st.column_config.NumberColumn("Arquivos", width="small"),
-            "size_mb": st.column_config.NumberColumn("MB", format="%.2f"),
-            "last_write": st.column_config.DatetimeColumn(
-                "Última escrita", format="DD/MM/YYYY HH:mm"
-            ),
-            "operation": st.column_config.TextColumn("Operação", width="small"),
-        },
-        height=ui.table_height(len(visible_catalog)),
-    )
-    flagged = catalog[catalog["state"].ne("atualizada")]
-    for row in flagged.itertuples():
-        st.caption(
-            f"**{row.table}** está {row.state}: última escrita em "
-            f"{fmt.day(row.last_write)} (versão {row.version})."
-        )
+        }
+    ),
+    hide_index=True,
+    column_config={
+        "Tabela": st.column_config.TextColumn(width="medium"),
+        "Descrição": st.column_config.TextColumn(width="large"),
+        "Estado": st.column_config.TextColumn(
+            width="small",
+            help="desatualizada = escrita antes da última ingestão do Bronze; legada = fora "
+            "do DAG",
+        ),
+        "Versão": st.column_config.NumberColumn(width="small"),
+        "Linhas": components.number_text(width="small"),
+        "MB": components.number_text(width="small"),
+        "Última escrita": st.column_config.TextColumn(help="UTC"),
+    },
+)
 
-
-with st.container(border=True):
-    coverage_section()
-with st.expander("Linhagem e arquitetura", expanded=False):
-    st.graphviz_chart(LINEAGE, width="stretch")
+components.section("Linhagem")
+st.graphviz_chart(LINEAGE)
+st.caption(
+    "Linhas tracejadas: caminhos opcionais. Com LAKE_READ_MODE=published, o Paddock lê "
+    "todas as tabelas nas versões fixadas pelo manifesto do release em current.json."
+)
