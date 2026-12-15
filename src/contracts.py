@@ -8,6 +8,7 @@ import json
 import numpy as np
 import pandas as pd
 from deltalake import DeltaTable
+
 from lake_contracts import TABLES, WINDOWS, ContractError
 
 BRONZE_COLUMNS = {

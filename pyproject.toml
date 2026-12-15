@@ -60,4 +60,4 @@ markers = [
 ]
 
 [tool.uv.sources]
-lake-contracts = { path = "packages/lake_contracts" }
+lake-contracts = { path = "src/lake_contracts" }

@@ -38,4 +38,4 @@ build-backend = "hatchling.build"
 testpaths = ["tests"]
 
 [tool.uv.sources]
-lake-contracts = { path = "../../packages/lake_contracts" }
+lake-contracts = { path = "../../src/lake_contracts" }

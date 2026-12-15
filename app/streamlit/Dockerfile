@@ -6,7 +6,7 @@ ENV UV_LINK_MODE=copy \
     PATH="/app/app/streamlit/.venv/bin:$PATH" \
     PYTHONUNBUFFERED=1
 # Instala exatamente o uv.lock testado (sem versões soltas).
-COPY packages/lake_contracts /app/packages/lake_contracts
+COPY src/lake_contracts /app/src/lake_contracts
 COPY app/streamlit/pyproject.toml app/streamlit/uv.lock ./
 RUN uv sync --frozen --no-dev
 COPY app/streamlit/.streamlit ./.streamlit

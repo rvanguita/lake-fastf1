@@ -23,7 +23,7 @@ ENV PYTHONUNBUFFERED=1
 USER airflow
 
 COPY --chown=airflow:root requirements.txt /tmp/requirements.txt
-COPY --chown=airflow:root packages/lake_contracts /tmp/lake-contracts
+COPY --chown=airflow:root src/lake_contracts /tmp/lake-contracts
 
 RUN pip install \
     --no-cache-dir \

@@ -295,7 +295,7 @@ dev = [
 [package.metadata]
 requires-dist = [
     { name = "deltalake", specifier = ">=1.6.2" },
-    { name = "lake-contracts", directory = "../../packages/lake_contracts" },
+    { name = "lake-contracts", directory = "../../src/lake_contracts" },
     { name = "pandas", specifier = ">=2.0.0,<3.0.0" },
     { name = "plotly", specifier = ">=5.0.0" },
     { name = "pyarrow", specifier = ">=19" },
@@ -413,7 +413,7 @@ wheels = [
 [[package]]
 name = "lake-contracts"
 version = "0.1.0"
-source = { directory = "../../packages/lake_contracts" }
+source = { directory = "../../src/lake_contracts" }
 
 [[package]]
 name = "markupsafe"

@@ -19,6 +19,7 @@ from pathlib import Path
 
 import pandas as pd
 from deltalake import DeltaTable
+
 from lake_contracts import (
     TABLES,
     ContractError,
@@ -31,7 +32,6 @@ from lake_contracts import (
     release_directory,
     utc_now,
 )
-
 from src.contracts import content_hash, table_reference, validate_frame, validate_tables
 
 SESSION_NAME = re.compile(r"^(\d{4})_(\d{2})_([RS])$")
@@ -49,7 +49,7 @@ def code_fingerprint() -> str:
         )
     ]
     paths += sorted((base / "src/queries").glob("*.sql"))
-    paths += sorted((base / "packages/lake_contracts/src").rglob("*.py"))
+    paths += sorted((base / "src/lake_contracts/src").rglob("*.py"))
     return hashlib.sha256(b"".join(path.read_bytes() for path in paths)).hexdigest()
 
 
