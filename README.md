@@ -275,14 +275,6 @@ uv run ruff format --check .
 
 A suíte cobre ingestão, helpers Spark, envio MySQL/S3, contratos SQL, preparação temporal do modelo, endpoints da API, semântica analítica e contratos dos gráficos.
 
-Para medir o benefício dos filtros sazonais nas leituras Delta:
-
-```bash
-uv run python scripts/benchmark_delta_reads.py
-```
-
-O benchmark compara leituras completas e filtradas por temporada, informando linhas, bytes materializados, tempo e proporção de I/O. Por padrão, ele sinaliza quando uma temporada ultrapassa 10% do volume da tabela completa.
-
 ## Estrutura do repositório
 
 ```text
@@ -291,7 +283,6 @@ lake-fastf1/
 │   ├── api/                  # previsão, explicações e model card
 │   └── streamlit/            # Paddock: main.py, views/ (6 páginas) e paddock/ (lake, API, análises, gráficos)
 ├── img/                      # banner hero, diagramas SVG, curva ROC e screenshots do Paddock
-├── scripts/                  # benchmarks e ferramentas de desenvolvimento
 ├── src/
 │   ├── dags/                 # DAG do Airflow (ingestão e transformação)
 │   ├── lake_contracts/       # pacote compartilhado de contratos do lake e previsões
