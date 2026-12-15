@@ -9,7 +9,6 @@ A long-term data engineering and ML project for Formula 1 data. It pulls race an
 ## Project Structure & Module Organization
 
 - `src/`: FastF1 ingestion (`extract_data.py`), Spark/Delta processing (`spark_session.py`, `silver_data.py`), lake data contracts and release publication (`contracts.py`, `publication.py`), model training (`train_driver_champion.py`), storage integrations (`sender_local.py`, `sender.py`), Silver SQL (`src/queries/`), Airflow DAG (`src/dags/data_pipeline.py`), and shared contracts package (`src/lake_contracts/`).
-  - Note: `src/lake_fastf1/__init__.py` (and the `lake-fastf1` console script) is leftover `uv init` scaffolding — the real code lives in `src/*.py`, `src/dags/`, `src/lake_contracts/`, and `app/`.
 - `src/lake_contracts/`: lightweight shared package defining lake publication contracts and prediction validation, installed across the root pipeline, `app/api`, and `app/streamlit`.
 - `src/dags/data_pipeline.py`: Airflow orchestration (`dag_id="data-pipeline"`, `formula_one_data_pipeline`) for Raw → Bronze → Silver → MySQL.
 - `app/api/`: FastAPI prediction service (`main.py`), with its own `pyproject.toml`, `uv.lock`, and `Dockerfile`.
@@ -124,7 +123,7 @@ What's covered:
 
 **Not** covered: actual SQL transformations / Silver Spark execution (only `.format()` safety is smoke-checked, not computed results), the Airflow DAG, and end-to-end training runs against MLflow/Spark.
 
-**CI (`.github/workflows/tests.yml`):** runs on every `push` and `pull_request` — a `format` job (`uvx ruff@0.16.2 check .` and `format --check .`) plus a `pytest` matrix (one job per `uv` project: `root`, `api`, `streamlit`, running `uv run --locked pytest -q`). `setup-uv` is pinned to `0.12.0` to match the root `uv_build` constraint; ruff is pinned to `0.16.2` (matching the root dependency).
+**CI (`.github/workflows/tests.yml`):** runs on every `push` and `pull_request` — a `format` job (`uvx ruff@0.16.2 check .` and `format --check .`) plus a `pytest` matrix (one job per `uv` project: `root`, `api`, `streamlit`, running `uv run --locked pytest -q`). `setup-uv` is pinned to `0.12.0` to match the `uv_build` constraint of `src/lake_contracts`; ruff is pinned to `0.16.2` (matching the root dependency).
 
 ## Commit & Pull Request Guidelines
 
