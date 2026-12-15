@@ -1,6 +1,6 @@
 """Qualidade e cobertura do lake: regras do contrato analítico, cobertura e frescor.
 
-Os domínios seguem `docs/analytics-data-contract.md` (inclusive DNQ e NC).
+Os domínios seguem o contrato analítico dos marts (inclusive DNQ e NC).
 """
 
 from __future__ import annotations
