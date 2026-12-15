@@ -8,6 +8,19 @@ from paddock import season as analysis
 from paddock.components import note
 
 year = components.require_season()
+seasons = components.available_seasons() or [year]
+
+
+def _sync_race_year() -> None:
+    chosen = st.session_state.get("corridas_ano")
+    if chosen is not None and int(chosen) != st.session_state.get("ano"):
+        components.request_season(int(chosen))
+        st.session_state.pop("gp", None)
+        st.query_params.pop("gp", None)
+
+
+st.session_state["corridas_ano"] = year
+
 try:
     results = data.race_results(year)
     standings = data.standings(year)
@@ -19,6 +32,15 @@ except lake.LakeUnavailable as exc:
 calendar = analysis.calendar(results, sessions)
 if calendar.empty:
     components.page_header(f"Corridas de {year}")
+    st.selectbox(
+        "Ano da corrida",
+        seasons,
+        key="corridas_ano",
+        format_func=str,
+        on_change=_sync_race_year,
+        width=140,
+        help="Temporada das corridas exibidas (sincronizada com ?ano=).",
+    )
     components.callout("empty", "Esta temporada ainda não tem corridas no lake.")
     st.stop()
 
@@ -63,15 +85,24 @@ st.markdown(
 
 components.section("Grande Prêmio")
 labels = calendar["label"].tolist()
-choice = st.selectbox(
-    "Grande Prêmio",
-    labels,
-    index=len(labels) - 1,
-    key="gp",
-    bind="query-params",
-    label_visibility="collapsed",
-    width=320,
-)
+with st.container(horizontal=True, vertical_alignment="bottom", gap="medium"):
+    st.selectbox(
+        "Ano da corrida",
+        seasons,
+        key="corridas_ano",
+        format_func=str,
+        on_change=_sync_race_year,
+        width=140,
+        help="Temporada das corridas exibidas (sincronizada com a temporada global ?ano=).",
+    )
+    choice = st.selectbox(
+        "Grande Prêmio",
+        labels,
+        index=len(labels) - 1,
+        key="gp",
+        bind="query-params",
+        width=340,
+    )
 event = calendar[calendar["label"].eq(choice)].iloc[0]
 detail = analysis.race_detail(results, sessions, int(event["round_number"]))
 kpis = analysis.race_kpis(detail)

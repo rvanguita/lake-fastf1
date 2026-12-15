@@ -20,6 +20,7 @@ from sklearn.calibration import calibration_curve
 from sklearn.linear_model import LogisticRegression
 
 NON_FEATURES = {"dt_ref", "DriverId", "flChampion", "Year", "id"}
+DEFAULT_IMG_DIR = Path(__file__).resolve().parents[1] / "img"
 # O MLflow grava o modelo em skops e só o reabre com os tipos declarados aqui.
 # Todos são produzidos por este script; a API acrescenta apenas a mesma lista revisada.
 SKOPS_TRUSTED_TYPES = [
@@ -235,11 +236,62 @@ def build_model_card(
     }
 
 
-def train_and_log(frame: pd.DataFrame):
+def save_roc_curve(
+    scored: pd.DataFrame, output_path: Path | None = None
+) -> Path | None:
+    """Salva a curva ROC out-of-time do backtest em `img/roc_curve.png`."""
+    if scored.empty or scored["flChampion"].nunique() < 2:
+        return None
+    from matplotlib.backends.backend_agg import FigureCanvasAgg
+    from matplotlib.figure import Figure
+
+    fpr, tpr, _ = metrics.roc_curve(scored["flChampion"], scored["raw_score"])
+    auc = float(metrics.roc_auc_score(scored["flChampion"], scored["raw_score"]))
+
+    target = (
+        Path(output_path)
+        if output_path is not None
+        else Path(os.environ.get("PATH_IMG", DEFAULT_IMG_DIR)) / "roc_curve.png"
+    )
+    target.parent.mkdir(parents=True, exist_ok=True)
+
+    figure = Figure(figsize=(6.4, 4.8), dpi=150, facecolor="#ffffff")
+    FigureCanvasAgg(figure)
+    axis = figure.add_subplot(1, 1, 1)
+    axis.plot(
+        fpr,
+        tpr,
+        color="#3987e5",
+        linewidth=2.2,
+        label=f"Backtest OOT (AUC = {auc:.4f})",
+    )
+    axis.plot(
+        [0, 1],
+        [0, 1],
+        color="#8a8a84",
+        linestyle="--",
+        linewidth=1.2,
+        label="Acaso (AUC = 0.5000)",
+    )
+    axis.set_xlim(0.0, 1.0)
+    axis.set_ylim(0.0, 1.02)
+    axis.set_xlabel("Taxa de falsos positivos (FPR)")
+    axis.set_ylabel("Taxa de verdadeiros positivos (TPR)")
+    axis.set_title("Curva ROC · Backtest Rolling-Origin (OOT)")
+    axis.grid(True, linestyle=":", alpha=0.6)
+    axis.legend(loc="lower right", frameon=True)
+    figure.tight_layout()
+    figure.savefig(target, dpi=150)
+    return target
+
+
+def train_and_log(frame: pd.DataFrame, img_dir: Path | None = None):
     prepared, features = prepare_training_frame(frame)
     evaluations, scored = rolling_backtest(prepared, features)
     model = fit_final_model(prepared, features)
     model.model_card_ = build_model_card(prepared, evaluations, scored)
+    roc_target = (Path(img_dir) / "roc_curve.png") if img_dir is not None else None
+    roc_path = save_roc_curve(scored, roc_target)
 
     mlflow.set_tracking_uri(os.environ["MLFLOW_URI"])
     mlflow.set_experiment(os.environ["MLFLOW_EXPERIMENT_NAME"])
@@ -254,6 +306,8 @@ def train_and_log(frame: pd.DataFrame):
                 }
             )
         mlflow.log_dict(model.model_card_, "model_card.json")
+        if roc_path is not None:
+            mlflow.log_artifact(str(roc_path))
         mlflow.log_input(
             mlflow.data.from_pandas(
                 prepared, name="tb_abt_completed", targets="flChampion"

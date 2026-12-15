@@ -2290,7 +2290,7 @@ source = { directory = "src/lake_contracts" }
 [[package]]
 name = "lake-fastf1"
 version = "0.1.0"
-source = { editable = "." }
+source = { virtual = "." }
 dependencies = [
     { name = "apache-airflow" },
     { name = "boto3" },

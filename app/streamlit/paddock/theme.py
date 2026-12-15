@@ -39,7 +39,7 @@ FALLBACK_COLOR = MUTED
 _SURFACE_LUMINANCE = 0.0103  # luminância relativa de SURFACE
 
 CSS = f"""<style>
-[data-testid="stMainBlockContainer"] {{ padding-top: 1.5rem; }}
+[data-testid="stMainBlockContainer"] {{ padding-top: 4.5rem; }}
 .st-key-topbar {{
     border-bottom: 1px solid {BORDER}; padding-bottom: .6rem; margin-bottom: .4rem;
 }}

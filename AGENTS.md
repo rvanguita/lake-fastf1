@@ -9,13 +9,12 @@ A long-term data engineering and ML project for Formula 1 data. It pulls race an
 ## Project Structure & Module Organization
 
 - `src/`: FastF1 ingestion (`extract_data.py`), Spark/Delta processing (`spark_session.py`, `silver_data.py`), lake data contracts and release publication (`contracts.py`, `publication.py`), model training (`train_driver_champion.py`), storage integrations (`sender_local.py`, `sender.py`), Silver SQL (`src/queries/`), Airflow DAG (`src/dags/data_pipeline.py`), and shared contracts package (`src/lake_contracts/`).
-  - Note: `src/lake_fastf1/__init__.py` (and the `lake-fastf1` console script) is leftover `uv init` scaffolding — the real code lives in `src/*.py`, `src/dags/`, `src/lake_contracts/`, and `app/`.
 - `src/lake_contracts/`: lightweight shared package defining lake publication contracts and prediction validation, installed across the root pipeline, `app/api`, and `app/streamlit`.
 - `src/dags/data_pipeline.py`: Airflow orchestration (`dag_id="data-pipeline"`, `formula_one_data_pipeline`) for Raw → Bronze → Silver → MySQL.
 - `app/api/`: FastAPI prediction service (`main.py`), with its own `pyproject.toml`, `uv.lock`, and `Dockerfile`.
 - `app/streamlit/`: Paddock dashboard (`main.py` top navigation + visible season picker, `views/*.py` six pages, and `paddock/` package), with its own `pyproject.toml`, `uv.lock`, and `Dockerfile`.
 - `tests/` and each app's `tests/`: three separate `pytest` suites.
-- `img/`: project visuals referenced by `README.md` (`lake-fastf1-hero.webp`, `arquitetura.svg`, `modelo.svg`); generated lake data lives in gitignored `data/`.
+- `img/`: project visuals referenced by `README.md` (`lake-fastf1-hero.webp`, `arquitetura.svg`, `modelo.svg`, `roc_curve.png`, and Paddock screenshots); generated lake data lives in gitignored `data/`.
 - `.devcontainer/`: VS Code setup ("Python 3.13 and Java 17") — the one place Spark/Delta stages run without extra local setup. It presets `JAVA_HOME` and `PYSPARK_SUBMIT_ARGS` and forwards Jupyter (`8888`) and the Spark UI (`4040`). Outside `.devcontainer/` or `docker compose`, Bronze/Silver stages require a local JVM + Java 17.
 
 ## Build, Development, and Pipeline Commands
@@ -59,7 +58,7 @@ Configuration is entirely via environment variables loaded from `.env` (gitignor
 Every pipeline module (`src/*.py`) reads required paths via `os.environ[...]` and raises `KeyError` if unset — always run through `docker compose` or with `.env` sourced.
 
 Key variables:
-- **Lake & SQL:** `PATH_RAW`, `PATH_BRONZE`, `PATH_SILVER`, `PATH_QUERIES`
+- **Lake & SQL:** `PATH_RAW`, `PATH_BRONZE`, `PATH_SILVER`, `PATH_QUERIES`, `PATH_IMG` (optional; defaults to `<repo>/img`)
 - **MLflow:** `MLFLOW_URI`, `MLFLOW_MODEL_REGISTERED`, `MLFLOW_EXPERIMENT_NAME`
 - **API:** `API_PORT`, `MODEL_CACHE_TTL`, `MODEL_SKOPS_TRUSTED_TYPES`
 - **Streamlit:** `STREAMLIT_PORT`, `LAKE_ROOT` (`/data` read-only mount in Compose; `<repo>/data` locally), `LAKE_READ_MODE` (`legacy` default or `published`), `API_URL` (`http://api-driver-champion:5002` in Compose; `http://localhost:5002` locally)
@@ -87,12 +86,12 @@ All Silver SQL files are read as raw strings and `.format()`-ed (not parameteriz
 
 ### Model training
 
-`src/train_driver_champion.py` reads `tb_abt` from Silver, filters the current/incomplete season in Spark before collecting to pandas, performs rolling-origin backtests, fits a `SimpleImputer` + `RandomForestClassifier` pipeline, calibrates probabilities, and logs the model and model card to MLflow. Feature selection is name-based through `NON_FEATURES`, so column order is not part of the contract. MLflow 3 saves scikit-learn models in **skops** format and only reopens types listed in `SKOPS_TRUSTED_TYPES` (passed to `log_model`); add any new custom/tree type there, and keep the `__main__` block importing `main` from `src.train_driver_champion` so custom classes serialize under an importable module.
+`src/train_driver_champion.py` reads `tb_abt` from Silver, filters the current/incomplete season in Spark before collecting to pandas, performs rolling-origin backtests, saves the out-of-time ROC curve to `img/roc_curve.png` via `save_roc_curve` (or `PATH_IMG`), fits a `SimpleImputer` + `RandomForestClassifier` pipeline, calibrates probabilities, and logs the model, ROC curve artifact, and model card to MLflow. Feature selection is name-based through `NON_FEATURES`, so column order is not part of the contract. MLflow 3 saves scikit-learn models in **skops** format and only reopens types listed in `SKOPS_TRUSTED_TYPES` (passed to `log_model`); add any new custom/tree type there, and keep the `__main__` block importing `main` from `src.train_driver_champion` so custom classes serialize under an importable module.
 
 ### Serving layer
 
 - **`app/api/main.py`** (FastAPI): serves `MLFLOW_MODEL_REGISTERED`. `model_find` caches the loaded model for `MODEL_CACHE_TTL` seconds and logs the real load error (routes still return 500 `"Model not found"`). `_load_local_model` opens skops models with the `MLmodel` trusted types plus `MODEL_SKOPS_TRUSTED_TYPES` (default `sklearn.tree._tree.Tree`), so models saved under an older skops keep loading. The image installs `uv.lock` (`uv sync --frozen`) because unpinned installs once pulled a newer skops that rejected the registered model. `POST /v1/predict` normalizes candidates per snapshot and accepts `include_intervals` (default `true`); disabling it skips member-level ensemble scoring. The legacy `/predict` contract remains unchanged.
-- **`app/streamlit/`** ("Paddock", dark theme): six pages under a native top `st.navigation`: Visão geral (`/`), Corridas, Pilotos, Previsão, Modelo, Dados (`views/`). The library lives in `paddock/`: `lake.py` and `api.py` own every `st.cache_data` (`data.py` holds the per-use-case loaders and their column lists); `season`, `drivers`, `forecast`, `features`, and `quality` are pure pandas (no Streamlit import); presentation/helpers live in `theme`, `charts`, `components`, and `fmt`. Reads Silver marts (`mart_standings`, `mart_driver_round`), `champions`, `tb_abt`, and Bronze via `paddock.lake.read` (projection + predicates, cached by Delta version, 60 s version TTL); with `LAKE_READ_MODE=published`, every table comes from the release pinned by `lake_contracts` (`ContractError` becomes `LakeUnavailable`). Season (`?ano=`, in the header, kept across pages), GP (`?gp=`), driver (`?piloto=`/`?vs=`, display name), and forecast date (`?ref=`) are widgets bound with `bind="query-params"`, so their labels must stay unique and stable. Only Previsão and Modelo call the API (`paddock.api`, which validates predictions with `lake_contracts.validate_predictions` inside the cached function so failures and off-contract responses are never cached). Do not use `driver_statistic_life` for careers (it is a legacy capped window outside the DAG); careers come from the marts.
+- **`app/streamlit/`** ("Paddock", dark theme): six pages under a native top `st.navigation`: Visão geral (`/`), Corridas, Pilotos, Previsão, Modelo, Dados (`views/`). The library lives in `paddock/`: `lake.py` and `api.py` own every `st.cache_data` (`data.py` holds the per-use-case loaders and their column lists); `season`, `drivers`, `forecast`, `features`, and `quality` are pure pandas (no Streamlit import); presentation/helpers live in `theme`, `charts`, `components`, and `fmt`. Reads Silver marts (`mart_standings`, `mart_driver_round`), `champions`, `tb_abt`, and Bronze via `paddock.lake.read` (projection + predicates, cached by Delta version, 60 s version TTL); with `LAKE_READ_MODE=published`, every table comes from the release pinned by `lake_contracts` (`ContractError` becomes `LakeUnavailable`). Season (`?ano=`, visibly labeled in the header, kept across pages, and mirrored by a synced `Ano da corrida` selectbox alongside `Grande Prêmio` on Corridas), GP (`?gp=`), driver (`?piloto=`/`?vs=`, display name), and forecast date (`?ref=`) are widgets bound with `bind="query-params"`, so their labels must stay unique and stable. Only Previsão and Modelo call the API (`paddock.api`, which validates predictions with `lake_contracts.validate_predictions` inside the cached function so failures and off-contract responses are never cached). Do not use `driver_statistic_life` for careers (it is a legacy capped window outside the DAG); careers come from the marts.
 
 ### Spark/Delta conventions
 
@@ -124,7 +123,7 @@ What's covered:
 
 **Not** covered: actual SQL transformations / Silver Spark execution (only `.format()` safety is smoke-checked, not computed results), the Airflow DAG, and end-to-end training runs against MLflow/Spark.
 
-**CI (`.github/workflows/tests.yml`):** runs on every `push` and `pull_request` — a `format` job (`uvx ruff@0.16.2 check .` and `format --check .`) plus a `pytest` matrix (one job per `uv` project: `root`, `api`, `streamlit`, running `uv run --locked pytest -q`). `setup-uv` is pinned to `0.12.0` to match the root `uv_build` constraint; ruff is pinned to `0.16.2` (matching the root dependency).
+**CI (`.github/workflows/tests.yml`):** runs on every `push` and `pull_request` — a `format` job (`uvx ruff@0.16.2 check .` and `format --check .`) plus a `pytest` matrix (one job per `uv` project: `root`, `api`, `streamlit`, running `uv run --locked pytest -q`). `setup-uv` is pinned to `0.12.0` to match the `uv_build` constraint of `src/lake_contracts`; ruff is pinned to `0.16.2` (matching the root dependency).
 
 ## Commit & Pull Request Guidelines
 
