@@ -2,6 +2,8 @@
 
 [![tests](https://github.com/rvanguita/lake-fastf1/actions/workflows/tests.yml/badge.svg)](https://github.com/rvanguita/lake-fastf1/actions/workflows/tests.yml)
 
+![Monoposto percorrendo um circuito formado por fluxos e camadas de dados](img/lake-fastf1-hero.webp)
+
 Uma plataforma de dados e machine learning para transformar resultados históricos da Fórmula 1 em um lakehouse confiável, análises interativas e probabilidades transparentes para o campeonato de pilotos.
 
 O Lake FastF1 foi construído como um projeto de engenharia de dados ponta a ponta. Ele coleta dados da [FastF1](https://docs.fastf1.dev/), persiste os arquivos brutos, organiza tabelas Delta em camadas, materializa datasets analíticos, treina um modelo temporalmente seguro e publica os resultados por uma API e um dashboard.
@@ -19,7 +21,7 @@ O Lake FastF1 foi construído como um projeto de engenharia de dados ponta a pon
 
 O fluxo principal é semanal e é orquestrado pelo DAG `data-pipeline`, agendado para segunda-feira à 00:00 UTC, sem catch-up e com no máximo uma execução ativa.
 
-![Arquitetura do Lake FastF1: fluxo medalhão FastF1 → Raw → Bronze → Silver orquestrado pelo DAG data-pipeline no Airflow, o treino temporal registrado no MLflow, o serving em FastAPI e Streamlit, e o espelho MySQL com o arquivo Raw em Amazon S3](docs/arquitetura.svg)
+![Arquitetura do Lake FastF1: fluxo medalhão FastF1 → Raw → Bronze → Silver orquestrado pelo DAG data-pipeline no Airflow, o treino temporal registrado no MLflow, o serving em FastAPI e Streamlit, e o espelho MySQL com o arquivo Raw em Amazon S3](img/arquitetura.svg)
 
 ```mermaid
 flowchart LR
@@ -86,7 +88,7 @@ flowchart LR
 | Silver | Delta Lake | Aplicar regras analíticas, features e contratos de qualidade | `champions`, `driver_*`, `tb_abt`, `mart_*` |
 | Espelho | MySQL | Disponibilizar Bronze/Silver para consumidores externos e BI | tabelas do schema configurado |
 
-Os grãos, chaves, domínios e expectativas de qualidade dos marts estão documentados no [contrato de dados analíticos](docs/analytics-data-contract.md).
+Os grãos, chaves, domínios e regras de qualidade dos marts são compartilhados via `src/lake_contracts` e auditados continuamente na página **Dados** do Paddock.
 
 ## Produto analítico
 
@@ -123,6 +125,8 @@ treino é rotulada como simulação. Detalhes em [app/streamlit/README.md](app/s
 ## Modelo preditivo
 
 O alvo do modelo é identificar o campeão de pilotos a partir das informações disponíveis em cada data de referência.
+
+![Modelo do Lake FastF1: preparação da tb_abt, backtest rolling-origin por temporada, estimador RandomForest com imputação constante e calibração sigmoide fora do tempo, registro no MLflow e serving em /v1/predict, /v1/explain e /v1/model-card](img/modelo.svg)
 
 - A temporada em andamento nunca entra nos rótulos de treinamento.
 - O universo de candidatos contém apenas pilotos que já participaram da temporada analisada.
@@ -167,7 +171,7 @@ docker compose up --build -d
 ```
 
 Os builds usam a raiz do repositório como contexto para incluir o pacote local
-`packages/lake_contracts`, compartilhado pelos serviços. Para construir uma imagem
+`src/lake_contracts`, compartilhado pelos serviços. Para construir uma imagem
 isoladamente, execute da raiz, por exemplo:
 `docker build -f app/api/Dockerfile .`. O `.dockerignore` exclui `.env`, o lake e os
 ambientes virtuais do contexto; a configuração continua sendo fornecida em runtime.
@@ -269,10 +273,11 @@ lake-fastf1/
 ├── app/
 │   ├── api/                  # previsão, explicações e model card
 │   └── streamlit/            # Paddock: main.py, views/ (6 páginas) e paddock/ (lake, API, análises, gráficos)
-├── dags/                     # DAG de ingestão e transformação
-├── docs/                     # contratos e documentação complementar
+├── img/                      # banner hero e diagramas SVG
 ├── scripts/                  # benchmarks e ferramentas de desenvolvimento
 ├── src/
+│   ├── dags/                 # DAG do Airflow (ingestão e transformação)
+│   ├── lake_contracts/       # pacote compartilhado de contratos do lake e previsões
 │   ├── queries/              # SQL da camada Silver
 │   ├── extract_data.py       # FastF1 → Raw
 │   ├── spark_session.py      # Raw → Bronze

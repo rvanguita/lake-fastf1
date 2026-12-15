@@ -117,8 +117,7 @@ components.stat_row(
 
 components.section(
     "Regras de qualidade",
-    caption="Contrato analítico (docs/analytics-data-contract.md) sobre os marts, a ABT e "
-    "champions.",
+    caption="Contrato analítico sobre os marts, a ABT e champions.",
 )
 try:
     checks = quality.checks(*data.quality_inputs())

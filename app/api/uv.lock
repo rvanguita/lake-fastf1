@@ -578,7 +578,7 @@ dev = [
 [package.metadata]
 requires-dist = [
     { name = "fastapi", specifier = ">=0.115.0" },
-    { name = "lake-contracts", directory = "../../packages/lake_contracts" },
+    { name = "lake-contracts", directory = "../../src/lake_contracts" },
     { name = "mlflow", specifier = ">=3.15.1" },
     { name = "numba", specifier = ">=0.61.0" },
     { name = "numpy", specifier = ">=2.0.0,<3.0.0" },
@@ -1080,7 +1080,7 @@ wheels = [
 [[package]]
 name = "lake-contracts"
 version = "0.1.0"
-source = { directory = "../../packages/lake_contracts" }
+source = { directory = "../../src/lake_contracts" }
 
 [[package]]
 name = "llvmlite"

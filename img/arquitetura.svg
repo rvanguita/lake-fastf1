@@ -32,7 +32,7 @@
 <rect x="792" y="110" width="180" height="28" rx="8" fill="#f0e3ee" stroke="#9c6b90" stroke-width="1.5" opacity="1"/>
 <text x="882.0" y="128" font-family="-apple-system,'Segoe UI',Roboto,Helvetica,Arial,sans-serif" font-size="10.5" font-weight="normal" fill="#6b2d5c" text-anchor="middle">FastAPI :5002 · /predict · /v1/*</text>
 <rect x="792" y="144" width="180" height="28" rx="8" fill="#f0e3ee" stroke="#9c6b90" stroke-width="1.5" opacity="1"/>
-<text x="882.0" y="162" font-family="-apple-system,'Segoe UI',Roboto,Helvetica,Arial,sans-serif" font-size="10.5" font-weight="normal" fill="#6b2d5c" text-anchor="middle">Streamlit :8501 · 4 páginas</text>
+<text x="882.0" y="162" font-family="-apple-system,'Segoe UI',Roboto,Helvetica,Arial,sans-serif" font-size="10.5" font-weight="normal" fill="#6b2d5c" text-anchor="middle">Streamlit :8501 · 6 páginas</text>
 <rect x="792" y="178" width="180" height="28" rx="8" fill="#f0e3ee" stroke="#9c6b90" stroke-width="1.5" opacity="1"/>
 <text x="882.0" y="196" font-family="-apple-system,'Segoe UI',Roboto,Helvetica,Arial,sans-serif" font-size="10.5" font-weight="normal" fill="#6b2d5c" text-anchor="middle">MySQL · espelho para BI</text>
 <rect x="792" y="212" width="180" height="28" rx="8" fill="#f0e3ee" stroke="#9c6b90" stroke-width="1.5" opacity="1"/>

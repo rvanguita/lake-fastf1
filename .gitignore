@@ -1,6 +1,7 @@
 .venv
 .env
 .airflow/
+.ruff_cache/
 data
 **/__pycache__/
 **/spark-warehouse/

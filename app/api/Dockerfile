@@ -7,7 +7,7 @@ ENV UV_LINK_MODE=copy \
     PYTHONUNBUFFERED=1
 # Instala exatamente o uv.lock testado: versões soltas deixaram a imagem com um
 # skops mais novo que recusava o modelo registrado.
-COPY packages/lake_contracts /app/packages/lake_contracts
+COPY src/lake_contracts /app/src/lake_contracts
 COPY app/api/pyproject.toml app/api/uv.lock ./
 RUN uv sync --frozen --no-dev
 COPY app/api/main.py ./

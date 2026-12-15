@@ -14,7 +14,7 @@ services:
     environment:
       TZ: America/Sao_Paulo
       AIRFLOW_HOME: /opt/airflow/project/.airflow
-      AIRFLOW__CORE__DAGS_FOLDER: /opt/airflow/project/dags
+      AIRFLOW__CORE__DAGS_FOLDER: /opt/airflow/project/src/dags
     working_dir: /opt/airflow/project
     volumes:
       - ./:/opt/airflow/project
