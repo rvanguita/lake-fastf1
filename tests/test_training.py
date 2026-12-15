@@ -10,6 +10,7 @@ from src.train_driver_champion import (
     _base_estimator,
     _normalize_by_snapshot,
     prepare_training_frame,
+    save_roc_curve,
 )
 
 
@@ -83,3 +84,26 @@ def test_logged_model_reopens_with_declared_skops_types(tmp_path):
     loaded = mlflow.sklearn.load_model(str(path))
     np.testing.assert_allclose(loaded.predict_proba(frame), model.predict_proba(frame))
     assert len(loaded.predict_proba_members(frame)) == 3
+
+
+def test_save_roc_curve_writes_png(tmp_path):
+    scored = pd.DataFrame(
+        {
+            "flChampion": [0, 0, 1, 1],
+            "raw_score": [0.1, 0.3, 0.7, 0.9],
+        }
+    )
+    output = tmp_path / "img" / "roc_curve.png"
+    written = save_roc_curve(scored, output)
+    assert written == output
+    assert output.is_file()
+    assert output.read_bytes().startswith(b"\x89PNG\r\n\x1a\n")
+
+
+def test_save_roc_curve_skips_incomplete_targets(tmp_path):
+    output = tmp_path / "roc_curve.png"
+    empty = pd.DataFrame(columns=["flChampion", "raw_score"])
+    single = pd.DataFrame({"flChampion": [0, 0], "raw_score": [0.2, 0.4]})
+    assert save_roc_curve(empty, output) is None
+    assert save_roc_curve(single, output) is None
+    assert not output.exists()

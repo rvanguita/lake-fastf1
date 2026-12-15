@@ -9,12 +9,10 @@ data
 mise.toml
 
 mlruns/
-# img/*
 data/*
 
 .airflow
 */feature_importances.md
-*/roc_curve.png
 
 .pytest_cache/
 .coverage
