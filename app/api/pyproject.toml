@@ -37,5 +37,9 @@ build-backend = "hatchling.build"
 [tool.pytest.ini_options]
 testpaths = ["tests"]
 
+[tool.ruff.lint.isort]
+# `main` é o próprio serviço, importado pelos testes.
+known-first-party = ["main"]
+
 [tool.uv.sources]
 lake-contracts = { path = "../../src/lake_contracts" }
