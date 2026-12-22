@@ -93,9 +93,23 @@ Os grãos, chaves, domínios e regras de qualidade dos marts são compartilhados
 ## Produto analítico
 
 O Streamlit **Paddock** (tema escuro) apresenta os dados que o pipeline produz em seis páginas,
-com navegação no topo. A temporada escolhida no cabeçalho vale para todas as páginas e fica na
-URL (`?ano=2024`). GP, piloto e data da previsão também ficam (`?gp=`, `?piloto=`, `?vs=` e
-`?ref=`), então qualquer visão pode ser compartilhada por link.
+com navegação no topo. O seletor de **Temporada** no cabeçalho vale para todas as páginas e fica
+na URL (`?ano=2024`); na página **Corridas**, o seletor de **Ano da corrida** aparece lado a lado
+com o **Grande Prêmio** e permanece sincronizado com `?ano=`. GP, piloto e data da previsão também
+ficam na URL (`?gp=`, `?piloto=`, `?vs=` e `?ref=`), então qualquer visão pode ser compartilhada
+por link.
+
+### Visão geral da temporada
+
+![Paddock · Visão geral da temporada 2024: cabeçalho com seletor de temporada, KPIs, leitura rápida e disputa pelo título](img/paddock-visao-geral.png)
+
+### Corridas (seletor de ano e Grande Prêmio)
+
+![Paddock · Corridas de 2024: mapa de resultados da temporada e seletores sincronizados de Ano da corrida e Grande Prêmio](img/paddock-corridas.png)
+
+### Pilotos
+
+![Paddock · Pilotos em 2024: perfil do piloto, KPIs da temporada e evolução corrida a corrida](img/paddock-pilotos.png)
 
 | Página | Pergunta respondida | Conteúdo |
 |---|---|---|
@@ -133,8 +147,11 @@ O alvo do modelo é identificar o campeão de pilotos a partir das informações
 - O backtest usa validação **rolling-origin**: cada temporada é avaliada somente com dados de temporadas anteriores.
 - O estimador combina imputação constante, Random Forest e calibração sigmoide aprendida no último ano concluído.
 - O model card registra acerto do campeão, ROC-AUC, Brier score, log loss, baseline e curva de calibração.
+- O treino (`src/train_driver_champion.py`) gera e atualiza automaticamente a curva ROC em `img/roc_curve.png` (configurável por `PATH_IMG`) e a registra como artefato no MLflow.
 - O modelo permanece `experimental` quando não supera o baseline configurado.
 - A explicação individual usa SHAP; importância global e contribuições locais são apresentadas separadamente.
+
+![Curva ROC do modelo de previsão do campeão de pilotos](img/roc_curve.png)
 
 Os limites retornados pela API representam a dispersão entre membros do ensemble. Eles não são garantia estatística nem intervalo causal de confiança.
 
@@ -202,7 +219,7 @@ O DAG do Airflow executa o caminho de ingestão, Bronze, Silver e MySQL. O coman
 
 | Grupo | Variáveis principais |
 |---|---|
-| Lake | `PATH_RAW`, `PATH_BRONZE`, `PATH_SILVER`, `PATH_QUERIES` |
+| Lake | `PATH_RAW`, `PATH_BRONZE`, `PATH_SILVER`, `PATH_QUERIES`, `PATH_IMG` (opcional) |
 | MLflow | `MLFLOW_URI`, `MLFLOW_MODEL_REGISTERED`, `MLFLOW_EXPERIMENT_NAME` |
 | Serviços | `AIRFLOW_PORT`, `AIRFLOW_UID`, `API_PORT`, `API_URL`, `STREAMLIT_PORT` |
 | MySQL | `MYSQL_HOST`, `MYSQL_PORT`, `MYSQL_ID_TABLE`, `MYSQL_USER`, `MYSQL_PASSWORD` |
@@ -258,14 +275,6 @@ uv run ruff format --check .
 
 A suíte cobre ingestão, helpers Spark, envio MySQL/S3, contratos SQL, preparação temporal do modelo, endpoints da API, semântica analítica e contratos dos gráficos.
 
-Para medir o benefício dos filtros sazonais nas leituras Delta:
-
-```bash
-uv run python scripts/benchmark_delta_reads.py
-```
-
-O benchmark compara leituras completas e filtradas por temporada, informando linhas, bytes materializados, tempo e proporção de I/O. Por padrão, ele sinaliza quando uma temporada ultrapassa 10% do volume da tabela completa.
-
 ## Estrutura do repositório
 
 ```text
@@ -273,8 +282,7 @@ lake-fastf1/
 ├── app/
 │   ├── api/                  # previsão, explicações e model card
 │   └── streamlit/            # Paddock: main.py, views/ (6 páginas) e paddock/ (lake, API, análises, gráficos)
-├── img/                      # banner hero e diagramas SVG
-├── scripts/                  # benchmarks e ferramentas de desenvolvimento
+├── img/                      # banner hero, diagramas SVG, curva ROC e screenshots do Paddock
 ├── src/
 │   ├── dags/                 # DAG do Airflow (ingestão e transformação)
 │   ├── lake_contracts/       # pacote compartilhado de contratos do lake e previsões

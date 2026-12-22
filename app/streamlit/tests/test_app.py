@@ -199,8 +199,31 @@ def test_season_persists_across_pages(lake_root):
     app = run(ano="2023")
     app.switch_page("views/corridas.py").run()
     assert app.title[0].value == "Corridas de 2023"
+    assert app.selectbox(key="corridas_ano").value == 2023
     app.switch_page("views/visao_geral.py").run()
     assert app.title[0].value == "Temporada 2023"
+
+
+def test_races_year_selector_syncs_with_global_season(lake_root):
+    app = run("views/corridas.py")
+    assert any("Temporada" in item.value for item in app.markdown)
+    assert app.title[0].value == "Corridas de 2024"
+    assert app.selectbox(key="corridas_ano").value == 2024
+
+    app.selectbox(key="corridas_ano").set_value(2023).run()
+    assert not app.exception
+    assert app.title[0].value == "Corridas de 2023"
+    assert app.selectbox(key="ano").value == 2023
+    assert app.selectbox(key="corridas_ano").value == 2023
+
+    app.switch_page("views/visao_geral.py").run()
+    assert app.title[0].value == "Temporada 2023"
+
+    app.switch_page("views/corridas.py").run()
+    app.selectbox(key="ano").set_value(2024).run()
+    assert not app.exception
+    assert app.title[0].value == "Corridas de 2024"
+    assert app.selectbox(key="corridas_ano").value == 2024
 
 
 def test_races_page_follows_gp_param(lake_root):

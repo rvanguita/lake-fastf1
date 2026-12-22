@@ -6,15 +6,16 @@ a ABT, o Bronze, o catálogo Delta e o modelo publicado na API.
 | Página | Conteúdo |
 |---|---|
 | **Visão geral** (`/`) | KPIs da temporada, "Leitura rápida", disputa pelo título (atrás do líder, pontos ou posição por rodada), classificação com Δ de posição e forma, construtores |
-| **Corridas** (`/corridas`) | Mapa de resultados (pilotos × rodadas), pódio e KPIs de cada GP, resultado com intervalos e situação, grid → chegada, abandonos por equipe e motivos registrados |
+| **Corridas** (`/corridas`) | Mapa de resultados (pilotos × rodadas), seletor sincronizado de Ano da corrida + GP, pódio e KPIs de cada GP, resultado com intervalos e situação, grid → chegada, abandonos por equipe e motivos registrados |
 | **Pilotos** (`/pilotos`) | Perfil e KPIs, corrida a corrida (grid → chegada), confronto com o companheiro e com qualquer piloto, forma recente (últimas 5–50 rodadas) e carreira no lake |
 | **Previsão** (`/previsao`) | Chances de título com faixa p10–p90 em qualquer data da temporada, pontos × chance, evolução, quem subiu e caiu e explicação SHAP por família ou por feature |
 | **Modelo** (`/modelo`) | Model card: backtests contra o baseline, calibração, importância por família e janela, limitações |
 | **Dados** (`/dados`) | Frescor, regras de qualidade do contrato, cobertura por temporada, catálogo Delta e linhagem |
 
-A navegação fica no topo. O cabeçalho traz a temporada, a data do último dado no lake e o
-glossário ("Como ler"). Só **Previsão** e **Modelo** chamam a API; as demais páginas leem
-apenas o lake e continuam funcionando sem ela.
+A navegação fica no topo. O cabeçalho traz o seletor visível de **Temporada** (`?ano=`), a data do
+último dado no lake e o glossário ("Como ler"); na página **Corridas**, o seletor de **Ano da
+corrida** fica lado a lado com o **Grande Prêmio** e sincronizado com o cabeçalho. Só **Previsão**
+e **Modelo** chamam a API; as demais páginas leem apenas o lake e continuam funcionando sem ela.
 
 ## Links
 

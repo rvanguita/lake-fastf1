@@ -61,6 +61,9 @@ except lake.LakeUnavailable as exc:
     seasons, updated = [], None
     st.session_state[components.LAKE_ERROR] = str(exc)
 
+st.session_state[components.SEASONS] = seasons
+components.apply_pending_season(seasons)
+
 with st.container(horizontal=True, vertical_alignment="center", key="topbar"):
     st.markdown(
         ":material/sports_motorsports: **Paddock** :gray[· Fórmula 1 no Lake FastF1]",
@@ -74,6 +77,10 @@ with st.container(horizontal=True, vertical_alignment="center", key="topbar"):
             color="gray",
             help="Data da última etapa presente nos marts do Silver.",
         )
+        st.markdown(
+            ":material/calendar_month: **Temporada**",
+            width="content",
+        )
         st.selectbox(
             "Temporada",
             seasons,
@@ -81,7 +88,7 @@ with st.container(horizontal=True, vertical_alignment="center", key="topbar"):
             bind="query-params",
             format_func=str,
             label_visibility="collapsed",
-            width=110,
+            width=130,
             help="Temporada analisada em todas as páginas (vai para a URL como ?ano=).",
         )
     else:

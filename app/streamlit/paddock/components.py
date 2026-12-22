@@ -9,6 +9,8 @@ import streamlit as st
 from paddock import charts
 
 LAKE_ERROR = "lake_error"  # chave de session_state preenchida pelo main.py
+SEASONS = "seasons"  # temporadas disponíveis no lake (ordem decrescente)
+PENDING_SEASON = "_pending_ano"  # troca solicitada por páginas antes do cabeçalho
 
 GLOSSARY = """
 **Rodada**: um fim de semana de GP. Corrida principal e sprint da mesma rodada contam juntas.
@@ -127,9 +129,7 @@ def plot(fig, key: str | None = None) -> None:
 
 
 def glossary() -> None:
-    with st.popover(
-        "Como ler", icon=":material/help:", type="tertiary", width="content"
-    ):
+    with st.popover("Como ler", icon=":material/help:", type="tertiary", width=130):
         st.markdown(GLOSSARY)
 
 
@@ -138,6 +138,26 @@ def note(label: str, value: str, delta: str | None = None, **kwargs) -> Stat:
     return Stat(
         label, value, delta=delta, delta_color="off", delta_arrow="off", **kwargs
     )
+
+
+def available_seasons() -> list[int]:
+    """Temporadas disponíveis no lake (preenchidas pelo main.py)."""
+    return list(st.session_state.get(SEASONS) or [])
+
+
+def apply_pending_season(seasons: list[int]) -> None:
+    """Aplica troca de temporada solicitada por uma página antes do widget `ano`."""
+    pending = st.session_state.pop(PENDING_SEASON, None)
+    if pending is None:
+        return
+    value = int(pending)
+    if value in seasons:
+        st.session_state["ano"] = value
+
+
+def request_season(year: int) -> None:
+    """Agenda a troca da temporada global (`?ano=`) para o cabeçalho aplicar."""
+    st.session_state[PENDING_SEASON] = int(year)
 
 
 def season() -> int | None:
